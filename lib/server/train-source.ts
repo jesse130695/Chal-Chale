@@ -1,0 +1,150 @@
+import "server-only";
+import { STATIONS } from "../sample-data";
+import type { ClassCode, Train, TrainClass, Trip } from "../types";
+import { supabaseAdmin } from "./supabase";
+
+// Train data adapter. TRAIN_SOURCE=sample (default) reads the labelled sample trains from Supabase.
+// TRAIN_SOURCE=railcore tries Rail Core first (https://ir.railcore.tech/v1, docs: railcore.tech/docs) and falls back
+// to the sample trains if the call fails or returns nothing. Every train carries its source.
+
+export interface TrainSourceResult {
+  trains: Train[];
+  source: "Sample data" | "Rail Core";
+  railcoreError?: string;
+}
+
+interface SampleRow {
+  number: string; name: string; runs_on: number[]; from_code: string; to_code: string; departure: string; arrival: string;
+  arrival_day_offset: number; platform: string; classes: TrainClass[]; details: Record<string, string>; source: string;
+}
+
+export async function sampleTrains(from?: string, to?: string): Promise<Train[]> {
+  let q = supabaseAdmin().from("sample_trains").select("number,name,runs_on,from_code,to_code,departure,arrival,arrival_day_offset,platform,classes,details,source");
+  if (from) q = q.eq("from_code", from);
+  if (to) q = q.eq("to_code", to);
+  const { data, error } = await q;
+  if (error) throw new Error(`sample_trains: ${error.message}`);
+  return (data as SampleRow[]).map((r) => ({
+    number: r.number,
+    name: r.name,
+    shortName: r.details.shortName ?? r.name.toUpperCase(),
+    spokenName: r.details.spokenName ?? r.name,
+    selectName: r.details.selectName || undefined,
+    runsOn: r.runs_on,
+    runsLabel: r.details.runsLabel ?? "",
+    from: r.from_code,
+    to: r.to_code,
+    departure: r.departure.slice(0, 5),
+    arrival: r.arrival.slice(0, 5),
+    arrivalDayOffset: r.arrival_day_offset,
+    platform: r.platform,
+    speedLabel: r.details.speedLabel || undefined,
+    primaryClass: (r.details.primaryClass as ClassCode) ?? r.classes[0].code,
+    cateringMeals: r.details.cateringMeals || undefined,
+    classes: r.classes,
+    source: "Sample data",
+  }));
+}
+
+// ---------------------------------------------------------------- Rail Core
+
+interface RailCoreTrain {
+  train_number: string;
+  from_station_code: string;
+  to_station_code: string;
+  train_name: string;
+  extended_train_name?: string;
+  departure_time: string;
+  arrival_time: string;
+  duration_minutes: number;
+  classes?: string[];
+  running_days?: (string | number | boolean)[];
+  has_pantry?: boolean | null;
+  availability_summary?: { class_code: string; status?: string; text?: string; fare?: number | null }[];
+}
+
+const CLASS_LABELS: Record<string, [string, string]> = {
+  CC: ["CC (Chair Car)", "AC Chair Car"], EC: ["EC (Executive Chair)", "Executive Chair Car"], "3A": ["3A (3rd AC Tier)", "3rd AC Tier"],
+  "2A": ["2A (2nd AC Tier)", "2nd AC Tier"], "1A": ["1A (First AC)", "First AC"], SL: ["SL (Sleeper)", "Sleeper"],
+};
+const DAY_INDEX: Record<string, number> = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6 };
+
+function parseRunningDays(days: RailCoreTrain["running_days"]): number[] {
+  if (!days || !days.length) return [0, 1, 2, 3, 4, 5, 6];
+  if (typeof days[0] === "boolean") return days.map((d, i) => (d ? i : -1)).filter((i) => i >= 0);
+  if (typeof days[0] === "number") return (days as number[]).map((d) => d % 7);
+  return (days as string[]).map((d) => DAY_INDEX[String(d).slice(0, 3).toUpperCase()]).filter((d) => d !== undefined);
+}
+
+function statusOf(text?: string, status?: string): TrainClass["status"] {
+  const t = `${status ?? ""} ${text ?? ""}`.toUpperCase();
+  const n = Number((t.match(/(\d+)/) ?? [])[1] ?? 0);
+  if (t.includes("RAC")) return { kind: "RAC", count: n };
+  if (t.includes("WL") || t.includes("WAIT")) return { kind: "WL", count: n };
+  return { kind: "AVL", count: n };
+}
+
+async function railcoreTrains(trip: Trip): Promise<Train[]> {
+  const key = process.env.RAILCORE_API_KEY;
+  const base = process.env.RAILCORE_BASE_URL || "https://ir.railcore.tech/v1";
+  if (!key) throw new Error("RAILCORE_API_KEY not set");
+  const url = new URL(`${base}/routes/trains`);
+  url.searchParams.set("from", trip.from!);
+  url.searchParams.set("to", trip.to!);
+  url.searchParams.set("date", trip.date!);
+  url.searchParams.set("quota", "GN");
+  url.searchParams.set("match", "station");
+  const res = await fetch(url, { headers: { "X-RailCore-Key": key, Accept: "application/json" }, signal: AbortSignal.timeout(6000), cache: "no-store" });
+  const body = (await res.json().catch(() => null)) as { success?: boolean; data?: { trains?: RailCoreTrain[] }; error?: { code?: string } } | null;
+  if (!res.ok || !body?.success) throw new Error(`Rail Core ${res.status} ${body?.error?.code ?? ""}`.trim());
+  const trains = body.data?.trains ?? [];
+  const out: Train[] = [];
+  for (const t of trains) {
+    const classes: TrainClass[] = [];
+    for (const a of t.availability_summary ?? []) {
+      if (!a.fare || !CLASS_LABELS[a.class_code]) continue; // only classes with a fare can be shown honestly
+      const [label, longLabel] = CLASS_LABELS[a.class_code];
+      classes.push({
+        code: a.class_code as ClassCode, label, longLabel,
+        base: Math.round(a.fare), catering: 0, surcharge: 0, // Rail Core returns a total fare only
+        status: statusOf(a.text, a.status),
+        seats: [{ id: "AUTO", coach: "", number: 0, position: "Auto-allotted" }], // Rail Core does not allocate seats
+      });
+    }
+    if (!classes.length) continue;
+    const depMin = Number(t.departure_time.slice(0, 2)) * 60 + Number(t.departure_time.slice(3, 5));
+    const arrMin = Number(t.arrival_time.slice(0, 2)) * 60 + Number(t.arrival_time.slice(3, 5));
+    const offset = Math.max(0, Math.round((depMin + t.duration_minutes - arrMin) / 1440));
+    out.push({
+      number: t.train_number,
+      name: t.extended_train_name || t.train_name,
+      shortName: (t.train_name || t.extended_train_name || "").toUpperCase(),
+      spokenName: t.extended_train_name || t.train_name,
+      runsOn: parseRunningDays(t.running_days),
+      runsLabel: "",
+      from: STATIONS.some((s) => s.code === t.from_station_code) ? t.from_station_code : trip.from!,
+      to: STATIONS.some((s) => s.code === t.to_station_code) ? t.to_station_code : trip.to!,
+      departure: t.departure_time.slice(0, 5),
+      arrival: t.arrival_time.slice(0, 5),
+      arrivalDayOffset: offset,
+      platform: "",
+      primaryClass: classes[0].code,
+      classes,
+      source: "Rail Core",
+    });
+  }
+  return out;
+}
+
+export async function trainsFor(trip: Trip): Promise<TrainSourceResult> {
+  if ((process.env.TRAIN_SOURCE ?? "sample") === "railcore" && trip.from && trip.to && trip.date) {
+    try {
+      const trains = await railcoreTrains(trip);
+      if (trains.length) return { trains, source: "Rail Core" };
+      return { trains: await sampleTrains(trip.from, trip.to), source: "Sample data", railcoreError: "empty" };
+    } catch (e) {
+      return { trains: await sampleTrains(trip.from, trip.to), source: "Sample data", railcoreError: (e as Error).message.slice(0, 80) };
+    }
+  }
+  return { trains: await sampleTrains(trip.from, trip.to), source: "Sample data" };
+}
