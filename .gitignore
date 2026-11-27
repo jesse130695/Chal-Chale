@@ -1,0 +1,13 @@
+.env
+.env.local
+.env*.local
+node_modules/
+.next/
+.vercel/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# QA output kept in qa/compare and qa/before-after only
+qa/shots/
+/tmp/
