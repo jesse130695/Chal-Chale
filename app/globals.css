@@ -1,0 +1,239 @@
+@import "tailwindcss";
+
+/* Design tokens: PRD UI section 3 (sampled from the reference images) */
+:root {
+  --page: #fbf8ff;
+  --grad-pink: #fed8e3;
+  --grad-lavender: #dfd7f6;
+  --grad-blue: #dceffc;
+  --glow-blush: #fcecf6;
+  --purple: #5341cd;
+  --purple-face: #5644d0;
+  --purple-soft: #6c5ce7;
+  --lav-100: #ececfe;
+  --lav-200: #e4dfff;
+  --lav-50: #f3f2ff;
+  --card-tint: #f6f6fe;
+  --pink-100: #ffd9e5;
+  --pink-50: #ffecf2;
+  --pink-25: #fff3f8;
+  --blue-50: #f6fcff;
+  --blue-100: #d6eaf8;
+  --ink: #191b27;
+  --ink-2: #494756;
+  --muted: #888793;
+  --dark-card: #2e303c;
+  --white: #ffffff;
+  --success: #1e9e62;
+  --warning: #f59e0b;
+  --dot-idle: #c9c7fe;
+  --shadow-soft: 0 12px 32px rgba(83, 65, 205, 0.12);
+  --shadow-card: 0 8px 24px rgba(83, 65, 205, 0.07);
+  --shadow-btn: 0 10px 24px rgba(83, 65, 205, 0.3);
+  --grad-btn: linear-gradient(135deg, #6c5ce7 0%, #5341cd 100%);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* --fit goes from 0 (390 x 844) to 1 (reference height); set per screen by useFit() */
+  --fit: 1;
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-purple: var(--purple);
+  --color-purple-face: var(--purple-face);
+  --color-purple-soft: var(--purple-soft);
+  --color-lav-50: var(--lav-50);
+  --color-lav-100: var(--lav-100);
+  --color-lav-200: var(--lav-200);
+  --color-card-tint: var(--card-tint);
+  --color-pink-25: var(--pink-25);
+  --color-pink-50: var(--pink-50);
+  --color-pink-100: var(--pink-100);
+  --color-blue-50: var(--blue-50);
+  --color-blue-100: var(--blue-100);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-dark-card: var(--dark-card);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --font-display: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, "Noto Sans Devanagari", sans-serif;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #ece8f7;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* The phone frame: full screen on phones, a centred 390 px column on larger screens */
+.phone {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  height: 100dvh;
+  margin: 0 auto;
+  overflow: hidden;
+  background: var(--page);
+  isolation: isolate;
+}
+@media (min-width: 520px) {
+  .phone {
+    max-width: 390px;
+    box-shadow: 0 0 0 1px rgba(83, 65, 205, 0.06), 0 30px 80px rgba(40, 30, 110, 0.18);
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.press {
+  transition: transform 120ms ease, box-shadow 160ms ease, background-color 160ms ease, opacity 160ms ease;
+}
+.press:active {
+  transform: scale(0.96);
+}
+
+.btn-gradient {
+  background: var(--grad-btn);
+}
+
+/* Orb motion */
+@keyframes orb-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+@keyframes orb-turn {
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
+}
+@keyframes orb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes orb-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+@keyframes ring-pulse {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+}
+@keyframes bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes dot-bounce {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes sparkle-once {
+  0% {
+    transform: scale(0) rotate(0deg);
+    opacity: 0;
+  }
+  40% {
+    transform: scale(1.1) rotate(20deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.6) rotate(40deg);
+    opacity: 0;
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.anim-bubble {
+  animation: bubble-in 260ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
