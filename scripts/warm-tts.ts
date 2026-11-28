@@ -10,6 +10,9 @@ for (const id of Object.keys(PHRASES) as PhraseId[]) {
   for (const lang of langs) {
     const l = ttsLangFor(id, lang);
     const { tts } = renderPhrase(id, l);
+    const check = await fetch(`${base}/api/speak`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: tts, language: l, phraseId: id, cacheOnly: true }) });
+    if (check.status === 200) { ok++; console.log(id, l, "cached"); continue; }
+    if (process.argv.includes("--check")) { fail++; console.log(id, l, "missing"); continue; }
     const res = await fetch(`${base}/api/speak`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: tts, language: l, phraseId: id }) });
     res.ok ? ok++ : fail++;
     await new Promise((r) => setTimeout(r, 7500));

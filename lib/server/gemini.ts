@@ -114,7 +114,7 @@ Traveller said: ${JSON.stringify(input.transcript)}`;
 /** Gemini text-to-speech: returns WAV bytes (24 kHz mono, the API default). */
 export async function synthesize(text: string): Promise<ArrayBuffer> {
   let res = await ttsRequest(text);
-  if (res.status === 429 || res.status >= 500) {
+  if (res.status >= 500) {
     console.warn(`tts upstream ${res.status}, retrying once`);
     await new Promise((r) => setTimeout(r, 600));
     res = await ttsRequest(text);

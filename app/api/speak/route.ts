@@ -6,6 +6,9 @@ import { PHRASES, type PhraseId } from "@/lib/voice/phrases";
 
 export const dynamic = "force-dynamic";
 
+// Free tier: after a 429 (daily limit), stop asking Gemini for a while so the browser voice takes over at once.
+let quotaPausedUntil = 0;
+
 const LANGS = ["hinglish", "hindi", "english"];
 
 /**
@@ -14,7 +17,7 @@ const LANGS = ["hinglish", "hindi", "english"];
  * Stores no transcript text: cache keys are hashes.
  */
 export async function POST(req: NextRequest) {
-  const body = (await req.json().catch(() => null)) as { text?: string; language?: string; phraseId?: string } | null;
+  const body = (await req.json().catch(() => null)) as { text?: string; language?: string; phraseId?: string; cacheOnly?: boolean } | null;
   const text = String(body?.text ?? "").trim();
   if (!text) return NextResponse.json({ error: "text required" }, { status: 400 });
   if (text.length > 300) return NextResponse.json({ error: "text over 300 characters" }, { status: 413 });
@@ -24,6 +27,8 @@ export async function POST(req: NextRequest) {
 
   const phrase = body?.phraseId && body.phraseId in PHRASES ? PHRASES[body.phraseId as PhraseId] : null;
   const cacheable = Boolean(phrase?.fixed);
+  // Gemini speech is only for the fixed phrase lines; trip-specific lines use the browser voice (free-tier quota)
+  if (!cacheable) return NextResponse.json({ error: "browser voice" }, { status: 404 });
   const keyHash = createHash("sha256").update([TTS_MODEL(), TTS_VOICE(), TTS_STYLE, text].join("\u0000")).digest("hex");
   const path = `${keyHash}.wav`;
 
@@ -38,10 +43,13 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  if (body?.cacheOnly) return new NextResponse(null, { status: 204, headers: { "x-tts-cache": "miss" } });
+  if (Date.now() < quotaPausedUntil) return NextResponse.json({ error: "Speech service unavailable" }, { status: 503 });
   let wav: ArrayBuffer;
   try {
     wav = await synthesize(text);
-  } catch {
+  } catch (e) {
+    if (String((e as Error).message).includes("429")) quotaPausedUntil = Date.now() + 60 * 60 * 1000;
     return NextResponse.json({ error: "Speech service unavailable" }, { status: 503 });
   }
   if (cacheable) {

@@ -1,10 +1,13 @@
 "use client";
 
-// Speech output: Gemini text-to-speech through /api/speak, played with the Web Audio API so the orb's responding state
-// follows the real output level. Falls back to the browser's speechSynthesis if /api/speak fails or takes over 2.5 s.
+// Speech output. The Gemini key is on the free tier (10 speech requests a day), so Gemini's voice is used only for the
+// fixed phrase lines, which are generated once and cached; every line with trip details uses the browser voice.
+// Gemini audio is played with the Web Audio API so the orb's responding state follows the real output level.
+// If /api/speak fails, is over its daily limit or takes over 2.5 s, the browser voice speaks instead, silently.
 
 import type { ReplyLang } from "../types";
 import { logEvent } from "../events";
+import { PHRASES, type PhraseId } from "./phrases";
 
 type LevelFn = (level: number) => void;
 
@@ -68,8 +71,10 @@ export async function speak(opts: SpeakOptions): Promise<"gemini" | "fallback" |
   const chars = opts.text.replace(/<[^>]+>/g, "").length;
   logEvent("tts_requested", { chars, phraseId: opts.phraseId ?? null });
 
+  // Gemini only for cached fixed lines; trip-specific lines never spend the free-tier quota
+  const useGemini = Boolean(opts.phraseId && (PHRASES as Record<string, { fixed: boolean }>)[opts.phraseId as PhraseId]?.fixed);
   let wav: ArrayBuffer | null = null;
-  try {
+  if (useGemini) try {
     const timer = setTimeout(() => abort.abort(), opts.timeoutMs ?? 2500);
     const res = await fetch("/api/speak", {
       method: "POST",
@@ -132,21 +137,23 @@ export async function speak(opts: SpeakOptions): Promise<"gemini" | "fallback" |
     }
   }
 
-  // Fallback: browser speech synthesis (female hi-IN / en-IN voice where the device offers one, rate 1.0)
+  // Browser voice: a soft female hi-IN or en-IN voice where the device offers one, at normal speed. No error is shown.
   if (typeof window === "undefined" || !window.speechSynthesis) {
     if (current === me) current = null;
     return "failed";
   }
-  logEvent("tts_fallback", { chars });
+  if (useGemini) logEvent("tts_fallback", { chars });
   const plain = opts.text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   const u = new SpeechSynthesisUtterance(plain);
   u.lang = opts.lang === "english" ? "en-IN" : "hi-IN";
   u.rate = 1.0;
-  const voices = window.speechSynthesis.getVoices();
-  const pick =
-    voices.find((v) => v.lang.replace("_", "-").startsWith(u.lang) && /female|heera|lekha|kalpana|swara|neerja|veena|sangeeta|google हिन्दी/i.test(v.name)) ??
-    voices.find((v) => v.lang.replace("_", "-").startsWith(u.lang));
-  if (pick) u.voice = pick;
+  u.pitch = 1.0;
+  const voice = await pickVoice(u.lang as "hi-IN" | "en-IN");
+  if (current !== me) return "stopped";
+  if (voice) {
+    u.voice = voice;
+    u.lang = voice.lang;
+  }
   me.utterance = u;
   lastDurationSec = null;
   await new Promise<void>((resolve) => {
@@ -162,4 +169,38 @@ export async function speak(opts: SpeakOptions): Promise<"gemini" | "fallback" |
     return "fallback";
   }
   return "stopped";
+}
+
+// Known female voices on Android, Chrome, Windows, macOS and iOS; known male voices are avoided.
+const FEMALE = /female|woman|swara|kalpana|lekha|veena|isha|neerja|heera|aditi|raveena|priya|kavya|ananya|shruti|google हिन्दी|google hindi|hi-in-x-hia|hi-in-x-hic|en-in-x-ena|en-in-x-enc|samantha|karen|moira|tessa|zira|aria|jenny|sonia/i;
+const MALE = /\bmale\b|madhur|hemant|prabhat|rishi|ravi|aaditya|kunal|arjun|hi-in-x-hid|hi-in-x-hie|en-in-x-end|en-in-x-ene|daniel|alex|fred|david|mark|guy|ryan/i;
+
+function voicesReady(): Promise<SpeechSynthesisVoice[]> {
+  const now = window.speechSynthesis.getVoices();
+  if (now.length) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const done = () => resolve(window.speechSynthesis.getVoices());
+    window.speechSynthesis.addEventListener("voiceschanged", done, { once: true });
+    setTimeout(done, 400);
+  });
+}
+
+/** Best soft female voice for the language: same locale first, then the other Indian locale, never a known male voice. */
+export async function pickVoice(lang: "hi-IN" | "en-IN"): Promise<SpeechSynthesisVoice | null> {
+  const voices = await voicesReady();
+  const norm = (v: SpeechSynthesisVoice) => v.lang.replace("_", "-").toLowerCase();
+  const other = lang === "hi-IN" ? "en-in" : "hi-in";
+  const score = (v: SpeechSynthesisVoice) => {
+    let sc = 0;
+    if (norm(v) === lang.toLowerCase()) sc += 10;
+    else if (norm(v) === other) sc += 4;
+    else if (norm(v).startsWith(lang.slice(0, 2).toLowerCase())) sc += 3;
+    else return -100;
+    if (FEMALE.test(v.name)) sc += 6;
+    if (MALE.test(v.name)) sc -= 20;
+    if (v.localService) sc += 1;
+    return sc;
+  };
+  const ranked = voices.map((v) => ({ v, sc: score(v) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc);
+  return ranked[0]?.v ?? null;
 }
