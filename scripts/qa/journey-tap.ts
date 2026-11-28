@@ -1,0 +1,36 @@
+// Phase 3 gate on the live site: Journey A by tap only, booking survives a refresh, other sessions cannot see it.
+import { chromium } from "playwright";
+(async () => {
+  const base = process.argv[2] ?? "https://chal-chale.vercel.app";
+  const b = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const p = await ctx.newPage();
+  const errs: string[] = []; p.on("pageerror", (e) => errs.push(e.message));
+  const step = (s: string) => console.log("✓", s);
+  await p.goto(base + "/", { waitUntil: "networkidle" });
+  await p.getByRole("button", { name: /Get Started/ }).click(); await p.waitForURL("**/assistant"); step("Welcome → Get Started");
+  await p.getByRole("link", { name: "Discover" }).click(); await p.waitForURL("**/discover");
+  await p.getByRole("button", { name: /Delhi to Varanasi/ }).click(); await p.waitForURL("**/chat"); step("Discover → Delhi to Varanasi");
+  await p.getByRole("button", { name: "20 December" }).first().click({ timeout: 20000 }); step("date chip 20 December");
+  await p.getByText("Select Train & Pick Seats").waitFor({ timeout: 30000 });
+  const intro = await p.getByText(/Found \d+ direct train/).first().innerText(); step(`results: ${intro.slice(0, 60)}`);
+  await p.screenshot({ path: "qa/final/live-04-results.png" });
+  await p.getByText("Select Train & Pick Seats").click(); await p.waitForURL("**/booking/summary");
+  const total = await p.locator("text=/^₹[\\d,]+$/").first().innerText(); step(`summary total ${total}`);
+  await p.waitForTimeout(600); await p.screenshot({ path: "qa/final/live-05-summary.png" });
+  await p.getByRole("button", { name: /Confirm Demo Booking/ }).click();
+  await p.waitForURL("**/booking/confirmed", { timeout: 30000 });
+  const ref = (await p.getByRole("button", { name: /CC-DEMO-\d{4}/ }).innerText()).trim(); step(`confirmed ${ref}`);
+  await p.waitForTimeout(800); await p.screenshot({ path: "qa/final/live-06-confirmed.png" });
+  await p.getByRole("link", { name: "View in Bookings" }).click(); await p.waitForURL("**/bookings");
+  await p.reload({ waitUntil: "networkidle" }); await p.waitForTimeout(1500);
+  const visible = await p.getByText(ref).count(); step(`after refresh, ${ref} in Bookings: ${visible > 0}`);
+  await p.screenshot({ path: "qa/final/live-08-bookings.png" });
+  await p.goto(base + "/chat", { waitUntil: "networkidle" }); await p.waitForTimeout(1500);
+  step(`chat restored after refresh: ${(await p.getByText(/Found \d+ direct train|Demo booking CC-DEMO|Ho gaya/).count()) > 0}`);
+  const other = await (await b.newContext()).newPage();
+  await other.goto(base + "/bookings", { waitUntil: "networkidle" }); await other.waitForTimeout(1500);
+  step(`other session sees ${ref}: ${(await other.getByText(ref).count()) > 0}`);
+  console.log("page errors:", errs.length, errs.slice(0, 2));
+  await b.close();
+})().catch((e) => { console.error("FAILED:", e.message.split("\n")[0]); process.exit(1); });

@@ -71,7 +71,9 @@ export async function POST(req: NextRequest) {
   if (["tatkal", "payment", "out_of_scope", "human", "repeat"].includes(local.intent)) intent = local.intent as typeof intent;
   if (intent === "unknown" && Object.keys(slots).length) intent = "trip";
 
-  const lang: ReplyLang = local.lang === "hindi" ? "hindi" : model.language ?? local.lang;
+  // reply in the script the traveller used: Devanagari only when they wrote Devanagari
+  const devanagari = /[\u0900-\u097F]/.test(transcript);
+  const lang: ReplyLang = devanagari ? "hindi" : model.language === "english" ? "english" : model.language === "hindi" || model.language === "hinglish" ? "hinglish" : local.lang;
   const replyLang: ReplyLang = body?.replyLang === "en" ? "english" : body?.replyLang === "hi" ? (lang === "hindi" ? "hindi" : "hinglish") : lang;
 
   const stationOptions: [string, string] | null = local.stationOptions && !(slots.from && slots.to) ? local.stationOptions : null;
