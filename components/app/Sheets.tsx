@@ -7,7 +7,7 @@ import { Sheet, SheetRow } from "@/components/ui/Sheet";
 import { bookingView, resetConversation, runSearch, saveSession, setSeat } from "@/lib/engine";
 import { longDate, rupees, seatLabel, todayIST } from "@/lib/format";
 import { setState, useApp, getState } from "@/lib/store";
-import { stopSpeaking } from "@/lib/voice/player";
+import { speak, stopSpeaking, unlockAudio } from "@/lib/voice/player";
 import type { ClassCode, Traveller } from "@/lib/types";
 
 const close = () => setState({ sheet: null });
@@ -111,6 +111,7 @@ function SettingsSheet() {
           <button key={r} type="button" onClick={() => set({ speed: r })} className={`press min-h-11 rounded-2xl text-[14px] font-semibold ${settings.speed === r ? "bg-purple text-white" : "bg-lav-50 text-ink"}`}>{r.toFixed(r === 1 ? 1 : 2)}×</button>
         ))}
       </div>
+      <TestSound />
       <SheetRow
         icon={settings.speaker ? <Volume2 size={18} aria-hidden /> : <VolumeX size={18} aria-hidden />}
         title={settings.speaker ? "Spoken replies on" : "Spoken replies off"}
@@ -119,6 +120,27 @@ function SettingsSheet() {
         right={<span className={`h-7 w-12 rounded-full p-1 transition ${settings.speaker ? "bg-purple" : "bg-lav-200"}`}><span className={`block size-5 rounded-full bg-white transition ${settings.speaker ? "translate-x-5" : ""}`} /></span>}
       />
     </Sheet>
+  );
+}
+
+/** "Test sound": the browser voice for the selected reply language and speed, started inside the tap. */
+function TestSound() {
+  const settings = useApp((s) => s.settings);
+  const [playing, setPlaying] = useState(false);
+  const test = () => {
+    unlockAudio({ skipSynth: true }); // the test line itself starts the voice inside this tap
+    const en = settings.replyLang === "en";
+    setPlaying(true);
+    void speak({ text: "Namaste, main Chal Chale hoon.", lang: en ? "english" : "hinglish", rate: settings.speed, immediate: true }).finally(() => setPlaying(false));
+  };
+  return (
+    <div className="mb-3">
+      <button type="button" onClick={test} className="press flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-lav-50 text-[14px] font-semibold text-purple" data-sound="test">
+        <Volume2 size={17} strokeWidth={2.2} aria-hidden />
+        {playing ? "Playing…" : "Test sound"}
+      </button>
+      <p className="mt-1.5 text-center text-[12px] leading-[16px] text-ink-2">Can&apos;t hear this? Check your volume and silent mode.</p>
+    </div>
   );
 }
 

@@ -3,6 +3,7 @@
 import { addMessage, handleTurn, lineReady, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
 import { logEvent } from "../events";
 import { debugNote, debugSet } from "../debug";
+import { showSoundHintOnce } from "../sound-help";
 import { detectLang, mergeTrip, parseLocal } from "../nlu-local";
 import { getState, setState } from "../store";
 import { onBeforeSpeak, stopSpeaking, unlockAudio } from "./player";
@@ -49,6 +50,7 @@ export async function tapMic(nav: Nav) {
     // the microphone opens when the line ends (never while the app is speaking)
     setState({ firstMicDone: true, voice: "responding", transcript: "", interim: "", mode: "voice" });
     nav("/assistant/listening");
+    showSoundHintOnce();
     markFirstLineCall();
     await say("first_mic", {}, { via: "voice", lang, immediate: true });
   }
@@ -100,6 +102,7 @@ const LOW = 0.5;
 function beginListening(nav: Nav, lang: "hi-IN" | "en-IN" = recLang(), retried = false) {
   setState({ voice: "listening", transcript: "", interim: "", recovery: null, listenNote: retried ? (lang === "en-IN" ? "Listening again in English…" : "Hindi mein phir se sun rahi hoon…") : null });
   nav("/assistant/listening");
+  showSoundHintOnce(); // once per session, on the first mic tap
   debugSet("recognizer", lang);
   const ok = startListening(lang, {
     isComplete: completeTrip,

@@ -453,39 +453,35 @@ export async function handleTurn(input: TurnInput) {
       }
     }
 
+    // The lexicon's own reading, used when the model is slow or unavailable (free tier: daily limit, slow days).
+    const localSlots: Understanding["slots"] = {};
+    for (const k of ["from", "to", "date", "classCode", "timing", "passengers"] as const) {
+      if (local[k] !== undefined) (localSlots as Record<string, unknown>)[k] = local[k];
+    }
+    const localU: Understanding = {
+      intent: local.intent,
+      slots: localSlots,
+      select_index: local.selectIndex ?? null,
+      train_hint: local.trainHint ?? null,
+      station_options: local.stationOptions ?? null,
+      station_role: null,
+      confidence: 0.6,
+      lang: local.lang,
+      reply: "",
+      spoken_reply: "",
+    };
+    const localUsable = local.intent !== "unknown" && (local.intent !== "trip" || Object.keys(localSlots).length > 0 || Boolean(local.stationOptions));
     // When the lexicon already has the whole trip the model gets 2 s, when it understood something usable 2.5 s
     // (results within about 3 s even when the free-tier model is slow); otherwise the full 8 s.
-    const localSlots = (["from", "to", "date", "classCode", "timing", "passengers"] as const).some((k) => local[k] !== undefined);
-    const st0 = getState();
-    const localUsable =
-      Boolean(spec) ||
-      (local.intent === "trip" && localSlots && !local.stationOptions) ||
-      (local.intent === "select" && local.selectIndex !== undefined && Boolean(st0.results?.length)) ||
-      (local.intent === "confirm" && currentPath === "/booking/summary");
     let u: Understanding;
     try {
       u = await understand(input.text, spec ? 2000 : localUsable ? 2500 : UNDERSTAND_TIMEOUT_MS);
     } catch {
       // understanding timed out or failed: carry on with what the lexicon understood
-      const l = replyLangFor(local.lang);
-      if (spec) return await runSearch(via, l, spec.promise);
-      if (localUsable) {
-        showUser();
-        setState({ lastLang: l, lowConfidenceTurns: 0, recovery: null });
-        if (local.intent === "select" && local.selectIndex !== undefined) {
-          const r = getState().results?.[local.selectIndex];
-          if (r) return await selectTrain(r.train.number, via);
-        }
-        if (local.intent === "confirm" && bookingView(getState())) return await confirmBooking(via);
-        if (local.intent === "trip") {
-          const merged = mergeTrip(getState().trip, local);
-          setState({ trip: { ...merged, trainNumber: undefined, seatId: undefined } });
-          return await continueTrip(via, l);
-        }
-      }
-      return await networkError(input.text, via);
+      if (spec) return await runSearch(via, replyLangFor(local.lang), spec.promise);
+      if (!localUsable) return await networkError(input.text, via);
+      u = localU;
     }
-    if (u.intent !== "unknown" || Object.keys(u.slots).length) showUser();
     const lang = replyLangFor(u.lang);
     setState({ lastLang: lang, lowConfidenceTurns: 0, recovery: null });
 

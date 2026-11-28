@@ -14,6 +14,7 @@ import { addDays, clockTime, durationLabel, rupees, shortDate, todayIST } from "
 import { station } from "@/lib/sample-data";
 import { getState, setState, useApp } from "@/lib/store";
 import { classOf, routeName, type TrainResult } from "@/lib/trains";
+import { VoiceOffChip } from "@/components/app/SoundBits";
 import { stopSpeaking } from "@/lib/voice/player";
 import { tapMic } from "@/lib/voice/controller";
 import type { ChatMessage, ClassCode } from "@/lib/types";
@@ -119,8 +120,9 @@ export default function SmartChat() {
         </div>
       </div>
 
-      <div className="relative z-10 shrink-0" style={{ paddingBottom: "clamp(8px, calc((var(--app-h, 100dvh) - 844px) * 0.05 + 8px), 42px)" }}>
+      <div className="relative z-10 shrink-0" style={{ paddingBottom: "clamp(8px, calc((var(--frame-h) - 844px) * 0.05 + 8px), 42px)" }}>
         <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pb-3 pt-1">
+          <VoiceOffChip className="h-[30px]" />
           <QuickChip icon={<UtensilsCrossed size={14} strokeWidth={2} aria-hidden />} label="Food Options" onClick={() => (results?.length ? foodOptions() : setState({ toast: "Search a route first to see food options." }))} />
           <QuickChip icon={<ArrowLeftRight size={14} strokeWidth={2} aria-hidden />} label="Compare Fares" onClick={() => (results?.length ? compareFares() : setState({ toast: "Search a route first to compare fares." }))} />
           <QuickChip icon={<Sofa size={14} strokeWidth={2} aria-hidden />} label="Tatkal Availability" onClick={() => void tatkalReply("chat")} />

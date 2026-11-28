@@ -57,6 +57,8 @@ export interface AppState {
   composer: string;
   loading: string | null; // "Checking availability for NDLS to BSB…"
   busy: boolean;
+  soundHint: string | null; // first-use volume reminder near the mic bar (once per session)
+  soundBanner: string | null; // "Couldn't play sound…" banner
   dateChips: boolean; // Screen 7 "Use a specific travel date" → Screen 4 date chips
   micPermission: "unknown" | "granted" | "denied" | "unsupported";
   mode: "voice" | "chat";
@@ -100,6 +102,8 @@ export const initialState = (): AppState => ({
   loading: null,
   busy: false,
   dateChips: false,
+  soundHint: null,
+  soundBanner: null,
   micPermission: "unknown",
   mode: "voice",
   saveError: false,

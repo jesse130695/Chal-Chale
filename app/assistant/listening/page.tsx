@@ -14,6 +14,8 @@ import { shortDate, todayIST } from "@/lib/format";
 import { STATIONS, station } from "@/lib/sample-data";
 import { getState, setState, useApp } from "@/lib/store";
 import { routeCode } from "@/lib/trains";
+import { SoundHint, VoiceOffChip } from "@/components/app/SoundBits";
+import { dismissSoundHint } from "@/lib/sound-help";
 import { handleTurn } from "@/lib/engine";
 import { clearWords, finishListening, isPaused, leaveListening, listenAgain, togglePause } from "@/lib/voice/controller";
 import { voiceTitle } from "@/components/app/titles";
@@ -41,7 +43,7 @@ export default function VoiceListening() {
   const sh = (a: number, b: number, max = b) => {
     const k = (b - a) / 177;
     const floor = Math.max(0, Math.round(a - k * 107));
-    return `calc(clamp(${floor}px, calc(${a}px + (var(--app-h, 100dvh) - 667px) * ${k.toFixed(5)}), ${b}px) + ${g(b, max)} - ${b}px)`;
+    return `calc(clamp(${floor}px, calc(${a}px + (var(--frame-h) - 667px) * ${k.toFixed(5)}), ${b}px) + ${g(b, max)} - ${b}px)`;
   };
   const today = todayIST();
 
@@ -67,6 +69,11 @@ export default function VoiceListening() {
   // a question, or the "understood … Ek second" line while the search runs
   const lastQuestion = pending || voice === "processing" || voice === "responding" ? lastAssistant : null;
   const listenNote = useApp((s) => s.listenNote);
+  // the first-use volume hint uses the chip row above the mic bar while no detail chips are showing yet
+  const soundHint = useApp((s) => s.soundHint);
+  const hasChips = pending?.slot === "station" || Boolean(chipsTrip.from || chipsTrip.to || chipsTrip.date || chipsTrip.classCode);
+  const showHint = Boolean(soundHint) && !hasChips;
+  useEffect(() => { if (soundHint && hasChips) dismissSoundHint(); }, [soundHint, hasChips]);
   const statusText = voice === "processing" ? "Understanding your journey…" : paused ? "Paused. Tap the mic to keep speaking or tap done." : listenNote ?? "Listening to you… Keep speaking or tap done.";
 
   const onMic = () => {
@@ -115,7 +122,8 @@ export default function VoiceListening() {
       </section>
 
       <div className="no-scrollbar flex shrink-0 gap-[7px] overflow-x-auto px-4" style={{ marginTop: 11 }}>
-        {pending?.slot === "station" ? (
+        {showHint ? <SoundHint /> : <VoiceOffChip />}
+        {showHint ? null : pending?.slot === "station" ? (
           pending.options.map((code) => (
             <InfoChip key={code} className="h-9 px-3.5 text-[13px] font-semibold text-purple" icon={<TrainFront size={15} aria-hidden />} onClick={() => void handleTurn({ text: station(code).name, via: "voice", structured: { [pending.role]: code } })}>
               {station(code).name} ({code})

@@ -35,6 +35,13 @@ let current: Current | null = null;
 let seq = 0;
 let levelListener: LevelFn | null = null;
 let beforeSpeak: (() => void) | null = null;
+let soundProblem: ((why: string) => void) | null = null;
+
+/** Registered by the app shell: a line could not be played (blocked, rejected or a speech error) → banner. */
+export function onSoundProblem(fn: ((why: string) => void) | null) {
+  soundProblem = fn;
+}
+const problem = (why: string) => { log(`sound problem: ${why}`); try { soundProblem?.(why); } catch { /* ignore */ } };
 let synthUnlocked = false;
 let lastCancelAt = 0;
 const clips = new Map<string, string>(); // `${text}|${lang}` → blob URL of a cached Gemini clip
@@ -107,6 +114,7 @@ export function unlockAudio(opts: { skipElement?: boolean; skipSynth?: boolean }
           if ((e as { name?: string }).name === "AbortError") return; // a spoken line took over the element: fine
           debugSet("audioUnlocked", `no: ${errText(e)}`);
           log(`unlock play() rejected: ${errText(e)}`);
+          if ((e as { name?: string }).name === "NotAllowedError") problem("audio blocked by the browser");
         },
       );
     } catch (e) {
@@ -362,6 +370,7 @@ function speakBrowser(me: Current, opts: SpeakOptions, chars: number, why: strin
   if (!synth) {
     log("no browser voice on this device");
     debugSet("lastVoice", "none (no speechSynthesis)");
+    problem("no speech on this device");
     if (current === me) current = null;
     return Promise.resolve("failed");
   }
@@ -407,7 +416,7 @@ function speakBrowser(me: Current, opts: SpeakOptions, chars: number, why: strin
     u.onend = () => { log("browser voice finished"); settle(current === me ? "fallback" : "stopped"); };
     u.onerror = (e) => {
       const err = (e as SpeechSynthesisErrorEvent).error;
-      if (err !== "interrupted" && err !== "canceled") log(`browser voice error: ${err}`);
+      if (err !== "interrupted" && err !== "canceled" && current === me) problem(`browser voice error: ${err}`);
       settle(current === me ? "failed" : "stopped");
     };
     // iOS sometimes never fires start (voice still loading, or the synthesizer paused): nudge once, then move on
@@ -416,7 +425,12 @@ function speakBrowser(me: Current, opts: SpeakOptions, chars: number, why: strin
       log("browser voice did not start within 1.5 s; resuming");
       try { synth.resume(); } catch { /* ignore */ }
     }, 1500);
-    const endTimer = setTimeout(() => { if (!settled) { log("browser voice timed out"); settle(current === me ? "fallback" : "stopped"); } }, chars * 90 + 3500);
+    const endTimer = setTimeout(() => {
+      if (settled) return;
+      if (!started && current === me) problem("browser voice never started");
+      else log("browser voice timed out");
+      settle(current === me ? "fallback" : "stopped");
+    }, chars * 90 + 3500);
     const go = () => {
       try {
         synth.speak(u);

@@ -8,6 +8,7 @@ import { Orb, orbStateFor } from "@/components/ui/Orb";
 import { MicButton, RoundButton } from "@/components/ui/controls";
 import { IconCircle } from "@/components/ui/bits";
 import { fit, fitDown } from "@/lib/fit";
+import { VoiceOffChip } from "@/components/app/SoundBits";
 import { handleTurn, saveSession } from "@/lib/engine";
 import { getState, setState, useApp } from "@/lib/store";
 import { stopSpeaking, unlockAudio } from "@/lib/voice/player";
@@ -62,7 +63,7 @@ export default function VoiceIdle() {
         </div>
       </HeaderA>
 
-      <section className="debug-scroll no-scrollbar relative z-10 flex min-h-0 shrink flex-col items-center px-[25px]">
+      <section className={`debug-scroll no-scrollbar relative z-10 flex min-h-0 shrink flex-col items-center px-[25px] ${speaker ? "" : "overflow-y-auto"}`}>
         <div className="flex shrink-0 justify-center" style={{ marginTop: d(2, 8, 25), width: orbSize, height: orbSize }}>
           <Orb size={orbSize} state={orbStateFor(voice)} level={outLevel} />
         </div>
@@ -101,7 +102,9 @@ export default function VoiceIdle() {
       </section>
 
       {/* the mic bar stays on screen on every phone; on short phones only the part above scrolls */}
-      <div className="relative z-10 flex shrink-0 flex-col items-center px-[25px]">
+      <div className={`relative z-10 flex shrink-0 flex-col items-center px-[25px] ${speaker ? "" : "pb-3"}`}>
+        {/* spoken replies off: a small label just above the mic bar, a tap turns them back on */}
+        <VoiceOffChip className="mt-[10px]" />
         <div className="flex shrink-0 items-center justify-center gap-[14px]" style={{ marginTop: d(2, 4, 22) }}>
           <RoundButton
             label={speaker ? "Turn spoken replies off" : "Turn spoken replies on"}

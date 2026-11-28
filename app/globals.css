@@ -32,6 +32,8 @@
   --shadow-btn: 0 10px 24px rgba(83, 65, 205, 0.3);
   --grad-btn: linear-gradient(135deg, #6c5ce7 0%, #5341cd 100%);
   --safe-top: env(safe-area-inset-top, 0px);
+  /* height of the app frame: the screen, minus the sound banner and the debug panel while they are shown */
+  --frame-h: calc(var(--app-h, 100dvh) - var(--banner-h, 0px));
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   /* --fit goes from 0 (390 x 844) to 1 (reference height); set per screen by useFit() */
   --fit: 1;
@@ -83,8 +85,9 @@ body {
   position: relative;
   width: 100%;
   max-width: 430px;
-  height: var(--app-h, 100dvh);
+  height: var(--frame-h);
   margin: 0 auto;
+  margin-top: var(--banner-h, 0px);
   overflow: hidden;
   background: var(--page);
   isolation: isolate;
@@ -256,3 +259,6 @@ body {
 html[data-debug-open] .debug-scroll { overflow-y: auto; }
 /* phones shorter than the 844 px design: the part above the mic bar scrolls, the mic bar never hides */
 @media (max-height: 843px) { .debug-scroll { overflow-y: auto; } }
+html[data-banner] .debug-scroll { overflow-y: auto; }
+/* the banner already covers the top safe area */
+html[data-banner] .phone { --safe-top: 0px; }
