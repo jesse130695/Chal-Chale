@@ -51,7 +51,42 @@ let finalText = "";
 let interimText = "";
 let confidences: number[] = [];
 let altTexts: string[] = [];
-let lastEndAt = 0; // when the previous recognizer was released // up to 5 whole-utterance alternatives (maxAlternatives = 5), best first
+let lastEndAt = 0; // when the previous recognizer was released
+
+// iPhone: a recognizer started outside a tap (the automatic listen after "Kab jaana hai?") often hears nothing.
+// So on iPhone the recognizer that was started by the tap is never stopped between turns: when the app has what
+// it needs it is "parked" (kept running, its words ignored, the app's own voice included), and the next listen
+// re-attaches to it, counting only results that arrive after that moment. Home, leaving the screen or 25 s
+// without use stop it for real.
+let currentLang: string | null = null;
+let parked: { r: Rec; lang: string; seen: number; openText: string; openFinal: boolean; primed?: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
+
+// what the active recognizer had produced so far (so a parked one knows which results are old)
+let lastSeen = { r: null as Rec | null, seen: 0, openText: "", openFinal: true };
+function park(r: Rec, lang: string) {
+  unpark(true);
+  const known = lastSeen.r === r ? lastSeen : { seen: 0, openText: "", openFinal: true };
+  const p = { r, lang, seen: known.seen, openText: known.openText, openFinal: known.openFinal, timer: setTimeout(() => unpark(true), 25_000) };
+  r.onresult = (e) => {
+    p.seen = e.results.length;
+    const last = e.results[e.results.length - 1];
+    p.openText = last ? last[0].transcript : "";
+    p.openFinal = last ? last.isFinal : true;
+  };
+  r.onerror = () => undefined;
+  r.onend = () => { if (parked === p) { clearTimeout(p.timer); parked = null; } };
+  parked = p;
+  debugNote("microphone kept open between turns");
+}
+
+function unpark(abort: boolean) {
+  const p = parked;
+  parked = null;
+  if (!p) return null;
+  clearTimeout(p.timer);
+  if (abort) { p.r.onend = null; p.r.onresult = null; try { p.r.abort(); } catch { /* ignore */ } return null; }
+  return p;
+} // up to 5 whole-utterance alternatives (maxAlternatives = 5), best first
 let handlers: RecognizerHandlers | null = null;
 let ended = false;
 let paused = false;
@@ -116,7 +151,25 @@ export const IS_IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.te
  * permission popup only for a request that comes from a tap. On iPhone the stream is closed again at once: a
  * microphone stream left open next to speech recognition stops later sessions from hearing anything.
  */
+/** iPhone: start the recognizer inside the tap itself (only a tap may start it) and keep it open; the listen that
+ *  follows the spoken line attaches to it, so nothing has to start outside a tap. */
+export function primeRecognizer(lang: string) {
+  if (!IS_IOS || typeof window === "undefined") return;
+  const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
+  const C = w.SpeechRecognition || w.webkitSpeechRecognition;
+  if (!C) return;
+  unpark(true);
+  const r = new C();
+  r.lang = lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 5;
+  try { r.start(); } catch { return; }
+  park(r, lang);
+  if (parked) parked.primed = true; // words said over line 1 still count (the echo filter drops line 1 itself)
+  tapPending = false;
+  debugNote("microphone started in the tap");
+}
+let tapPending = false; // a tap just happened: start a brand-new recognizer (allowed inside a tap)
 export async function requestMic(fresh = false): Promise<"granted" | "denied" | "unsupported"> {
+  if (fresh) tapPending = true;
   if (!navigator.mediaDevices?.getUserMedia) return IS_IOS ? "granted" : "unsupported";
   // every mic tap opens a fresh stream (inside the tap, where the browser always allows it); iPhone can leave an
   // older stream "live" but muted after the app has spoken, and recognition then hears nothing
@@ -232,30 +285,43 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
     setTimeout(() => { if (gen === generation && !ended && !paused) spawn(); }, 180);
   };
   const spawn = () => {
-    const r = new Ctor();
+    const reuse = IS_IOS && !tapPending && parked && parked.lang === lang ? unpark(false) : (unpark(true), null);
+    tapPending = false;
+    const r = reuse ? reuse.r : new Ctor();
+    // results from before this listen (the app's own voice) are ignored; if the last one was still open, only the
+    // words added to it after this moment count
+    const old = reuse && !reuse.primed;
+    const base = old ? (reuse.openFinal ? reuse.seen : Math.max(0, reuse.seen - 1)) : 0;
+    const skipPrefix = old && !reuse.openFinal ? reuse.openText : "";
     rec = r;
+    currentLang = lang;
     r.lang = lang;
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 5; // checked against the station lexicon: a misheard place name is often right in alternative 2–5
     const keptFinal = finalText; // words from an earlier instance of this session stay
     r.onresult = (e) => {
+      { const last = e.results[e.results.length - 1]; lastSeen = { r, seen: e.results.length, openText: last ? last[0].transcript : "", openFinal: last ? last.isFinal : true }; }
       if (gen !== generation || ended || rec !== r) return;
       let fin = keptFinal;
       let interim = "";
-      for (let i = 0; i < e.results.length; i++) {
+      const words = (i: number, k = 0) => {
+        const raw = (e.results[i][k] ?? e.results[i][0]).transcript;
+        return i === base && skipPrefix && raw.startsWith(skipPrefix) ? raw.slice(skipPrefix.length) : raw;
+      };
+      for (let i = base; i < e.results.length; i++) {
         const x = e.results[i];
         if (x.isFinal) {
-          fin = `${fin} ${x[0].transcript}`.trim();
+          fin = `${fin} ${words(i)}`.trim();
           if (i >= e.resultIndex && typeof x[0].confidence === "number" && x[0].confidence > 0) confidences.push(x[0].confidence);
-        } else interim += x[0].transcript;
+        } else interim += words(i);
       }
       finalText = fin;
       interimText = interim.trim();
       try {
         const n = Math.max(...Array.from({ length: e.results.length }, (_, i) => e.results[i].length));
         altTexts = Array.from({ length: Math.min(5, n) }, (_, k) =>
-          `${keptFinal} ${Array.from({ length: e.results.length }, (_, i) => (e.results[i][k] ?? e.results[i][0]).transcript).join(" ")}`.replace(/\s+/g, " ").trim(),
+          `${keptFinal} ${Array.from({ length: Math.max(0, e.results.length - base) }, (_, i) => words(i + base, k)).join(" ")}`.replace(/\s+/g, " ").trim(),
         ).filter((t, i, all) => t && all.indexOf(t) === i);
       } catch { altTexts = []; }
       wordLevel(h);
@@ -279,6 +345,10 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
       if (!heardAnything()) return respawn("ended early");
       finish();
     };
+    if (reuse) {
+      debugNote(`microphone listening (kept open, ${lang})`);
+      return;
+    }
     try {
       r.start();
       debugNote(restarts ? `microphone listening again (${lang})` : `microphone listening (${lang})`);
@@ -304,7 +374,11 @@ function finishNow() {
   clearTimers();
   const r = rec;
   rec = null;
-  if (r) { r.onend = null; r.onresult = null; r.onerror = null; try { r.abort(); } catch { /* ignore */ } }
+  if (r) {
+    r.onend = null; r.onresult = null; r.onerror = null;
+    if (IS_IOS && currentLang) park(r, currentLang);
+    else try { r.abort(); } catch { /* ignore */ }
+  }
   finish();
 }
 
@@ -354,11 +428,20 @@ export function clearTranscript() {
 }
 
 /** Cancel without delivering (back button, navigation, and before the app speaks). */
-export function cancelListening() {
+/** keepMic: on iPhone the running recognizer is kept open (parked) for the next listen instead of being ended,
+ *  because a new one cannot be started outside a tap. Home and leaving pass false. */
+export function cancelListening(keepMic = false) {
+  if (!(keepMic && IS_IOS)) unpark(true);
   if (!ended) lastEndAt = Date.now();
   ended = true;
   clearTimers();
   generation += 1;
+  if (keepMic && IS_IOS && rec && currentLang) {
+    const r = rec; rec = null;
+    park(r, currentLang);
+    stopAll(true);
+    return;
+  }
   stopAll(true);
 }
 

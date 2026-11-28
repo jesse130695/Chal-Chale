@@ -1,6 +1,6 @@
 "use client";
 
-import { addMessage, haltActivity, handleTurn, hasUnfinishedBooking, markActivity, isOffline, lineReady, resetConversation, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
+import { addMessage, cancelQueuedSpeech, haltActivity, handleTurn, hasUnfinishedBooking, markActivity, isOffline, lineReady, resetConversation, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
 import { logEvent } from "../events";
 import { debugNote, debugSet } from "../debug";
 import { showSoundHintOnce } from "../sound-help";
@@ -8,6 +8,7 @@ import { detectLang, mergeTrip, parseLocal, tripAfter } from "../nlu-local";
 import { getState, setState } from "../store";
 import { onBeforeSpeak, stopSpeaking, unlockAudio } from "./player";
 import {
+  primeRecognizer,
   cancelListening, clearTranscript, doneListening, isListening, isPaused, pauseListening, recognitionSupported, requestMic, resumeListening, startListening,
 } from "./recognizer";
 
@@ -20,7 +21,7 @@ function recLang(): "hi-IN" | "en-IN" {
 // Never record while speaking: any spoken reply first stops the recognizer.
 onBeforeSpeak(() => {
   if (isListening()) {
-    cancelListening();
+    cancelListening(true);
     setState({ micLevel: 0, voice: getState().voice === "listening" ? "idle" : getState().voice });
     return true;
   }
@@ -44,6 +45,8 @@ export async function tapMic(nav: Nav) {
     stopSpeaking("mic");
     return finishListening();
   }
+  // a tap means the traveller wants to speak now: lines still waiting from the last turn are dropped
+  if (!firstLine) { stopSpeaking("mic"); cancelQueuedSpeech(); }
   stopSpeaking("mic");
   logEvent("voice_entry_tapped", {});
   if (!recognitionSupported()) {
@@ -52,6 +55,7 @@ export async function tapMic(nav: Nav) {
   }
   // the permission popup appears only for a request made inside the tap: ask now, before line 1 is spoken
   const permission = requestMic(true);
+  primeRecognizer(recLang());
   if (firstLine) {
     // first mic tap of the conversation: screen first, then "Kahan chalna hai?" starts inside this tap;
     // the microphone opens when the line ends (never while the app is speaking)

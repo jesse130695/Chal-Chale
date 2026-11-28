@@ -9,6 +9,7 @@ import { chromium, webkit, devices } from "playwright";
 const base = process.argv[2] ?? "http://localhost:3002";
 const engine = process.argv.find((a) => a.startsWith("--engine="))?.split("=")[1] ?? "webkit";
 const flaky = process.argv.includes("--flaky");
+const gestureOnly = process.argv.includes("--gesture-only"); // a recognizer started outside a tap hears nothing
 const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("=")[1] ?? "390x844").split("x").map(Number);
 
 (async () => {
@@ -17,24 +18,55 @@ const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("
   await ctx.addInitScript({ content: `
     window.__m = { queue: [], starts: 0, spoken: [], lastEnd: 0, gum: 0 };
     var M = window.__m;
-    if (window.speechSynthesis) speechSynthesis.speak = function (u) { M.spoken.push({ t: u.text, at: Date.now() }); var ms = Math.min(1800, 250 + u.text.length * 22); setTimeout(function () { u.onstart && u.onstart(new Event("start")); }, 20); setTimeout(function () { u.onend && u.onend(new Event("end")); }, ms); };
+    if (window.speechSynthesis) speechSynthesis.speak = function (u) { M.spoken.push({ t: u.text, at: Date.now() }); M.speaking = true; var ms = Math.min(1800, 250 + u.text.length * 22); setTimeout(function () { u.onstart && u.onstart(new Event("start")); }, 20); setTimeout(function () { M.speaking = false; u.onend && u.onend(new Event("end")); }, ms); };
     var realGum = MediaDevices.prototype.getUserMedia;
     var fakeGum = function () { M.gum++; var C = window.AudioContext || window.webkitAudioContext; var c = new C(); var d = c.createMediaStreamDestination(); return Promise.resolve(d.stream); };
     try { Object.defineProperty(MediaDevices.prototype, "getUserMedia", { value: fakeGum, configurable: true, writable: true }); } catch (e) {}
     var FLAKY = ${flaky};
+    var GESTURE_ONLY = ${gestureOnly};
+    M.tapAt = 0; // user activation lasts about 1 s after a tap, as in WebKit
+    window.addEventListener("click", function () { M.tapAt = Date.now(); }, true);
+    M.live = [];
+    // the app's own voice reaches a running recognizer (echo), as on a phone speaker
+    var origSpeak = speechSynthesis.speak;
+    speechSynthesis.speak = function (u) { M.live.forEach(function (r) { r.hear(u.text, true); }); return origSpeak.call(speechSynthesis, u); };
     function R() { this.fresh = true; }
-    R.prototype.start = function () {
-      var s = this; M.starts++;
-      if (FLAKY && s.fresh && M.starts % 2 === 1) { s.fresh = false; setTimeout(function () { s.onend && s.onend(new Event("end")); }, 120); return; } // iOS: ends before hearing anything
-      var item = M.queue.shift();
-      if (!item) return; // silence
-      var text = item.t;
-      var w = text.split(" "), i = 0;
-      setTimeout(function () {
-        s._iv = setInterval(function () { i++; var r = [{ transcript: w.slice(0, i).join(" "), confidence: 0 }]; if (item.alt && i >= w.length) r.push({ transcript: item.alt, confidence: 0 }); r.isFinal = false; s.onresult && s.onresult({ resultIndex: 0, results: [r] }); if (i >= w.length) { clearInterval(s._iv); M.lastEnd = Date.now(); } }, 200);
-      }, item.d);
+    R.prototype.hear = function (text, echo) {
+      var s = this; var w = text.split(" "), i = 0; s.busy = true;
+      var idx = s.all.length;
+      clearInterval(s._iv);
+      s._iv = setInterval(function () {
+        i++;
+        var r = [{ transcript: w.slice(0, i).join(" "), confidence: 0 }]; r.isFinal = false;
+        if (!echo && s.item && s.item.alt && i >= w.length) r.push({ transcript: s.item.alt, confidence: 0 });
+        var res = s.all.concat([r]);
+        s.onresult && s.onresult({ resultIndex: idx, results: res });
+        if (i >= w.length) {
+          clearInterval(s._iv);
+          if (!echo) M.lastEnd = Date.now();
+          // a pause closes the result (it becomes final), like a continuous recognizer
+          setTimeout(function () { r.isFinal = true; s.all.push(r); s.busy = false; }, 1200);
+        }
+      }, 200);
     };
-    R.prototype.stop = function () { clearInterval(this._iv); }; R.prototype.abort = function () { clearInterval(this._iv); };
+    R.prototype.start = function () {
+      var s = this; M.starts++; s.all = []; s.busy = false;
+      s.deaf = GESTURE_ONLY && Date.now() - M.tapAt > 1000; // iPhone: started outside a tap → hears nothing
+      if (FLAKY && s.fresh && M.starts % 2 === 1) { s.fresh = false; setTimeout(function () { s.onend && s.onend(new Event("end")); }, 120); return; }
+      M.live.push(s);
+      s._poll = setInterval(function () {
+        if (s.busy || s.deaf || !M.queue.length || M.speaking) return;
+        // the traveller answers once the app is listening (not over its spoken line)
+        var nn = window.__ccNotes || []; var lastMic = ""; for (var j = nn.length - 1; j >= 0; j--) { if (nn[j].indexOf("microphone listening") >= 0 || nn[j].indexOf("kept open between") >= 0 || nn[j].indexOf("started in the tap") >= 0) { lastMic = nn[j]; break; } }
+        if (lastMic && lastMic.indexOf("microphone listening") < 0) return;
+        var item = M.queue[0];
+        if (!item.readyAt) { item.readyAt = Date.now() + item.d; return; }
+        if (Date.now() < item.readyAt) return;
+        M.queue.shift(); s.item = item; s.hear(item.t, false);
+      }, 50);
+    };
+    var stopIt = function () { clearInterval(this._iv); clearInterval(this._poll); var me = this; M.live = M.live.filter(function (x) { return x !== me; }); };
+    R.prototype.stop = stopIt; R.prototype.abort = stopIt;
     Object.defineProperty(window, "SpeechRecognition", { value: undefined, configurable: true, writable: true });
     Object.defineProperty(window, "webkitSpeechRecognition", { value: R, configurable: true, writable: true });
   ` });
@@ -161,7 +193,7 @@ const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("
   results.separateMicStreams = await p.evaluate("window.__m.gum");
   results.pageErrors = errs;
   const pass = results.s1_question && (results.s1_questionMsAfterSpeechEnd as number) <= 1500 && results.s1_results && !results.s1_recoveryShown && results.s2_results && results.s3_results && results.s4_askedDateAgain && results.s4_results && results.s4b_results && results.s4b_varanasi && results.s4b_askedDate && more.every((x) => x !== null) && results.home_stayed && results.home_silent && !errs.length;
-  console.log(JSON.stringify({ engine, viewport: `${vw}x${vh}`, flaky, pass: Boolean(pass), ...results }));
+  console.log(JSON.stringify({ engine, viewport: `${vw}x${vh}`, flaky, gestureOnly, pass: Boolean(pass), ...results }));
   await b.close();
   process.exit(pass ? 0 : 1);
 })();

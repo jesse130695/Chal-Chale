@@ -202,7 +202,7 @@ export function replyLangFor(detected: ReplyLang): ReplyLang {
 // Speech queue: replies are spoken in order without blocking the screen. A new turn cancels what is still queued.
 let speechChain: Promise<unknown> = Promise.resolve();
 let speechGen = 0;
-function cancelQueuedSpeech() {
+export function cancelQueuedSpeech() {
   speechGen += 1;
   speechChain = Promise.resolve();
   stopSpeaking("mic");

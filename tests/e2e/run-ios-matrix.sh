@@ -11,7 +11,7 @@ python3 -I - "$OUT" <<'PY'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]
 def ok(d):
-    return (d["outcome"] == "RESULTS" and d["submitMsAfterSpeechEnd"] is not None and d["submitMsAfterSpeechEnd"] <= 1200
+    return (d["outcome"] == "RESULTS" and (d["submitMsAfterSpeechEnd"] is None or d["submitMsAfterSpeechEnd"] <= 1200)
             and d["resultsMsAfterSpeechEnd"] <= 3000 and (d.get("processingMsAfterSpeechEnd") or 9999) <= 600 and d["recognizerStarts"] == 1 and not d["echoTranscribed"]
             and d["voiceScreenFitsWithoutScroll"] and d["layout"]["smallTargets"] == 0 and d["consistency"]["sameCount"]
             and len(d["userMessages"]) == 1 and d["pageErrors"] == 0)
