@@ -70,7 +70,9 @@ async function check(p: Page, tag: string, sel: string, what: string) {
     { engine: "chromium", device: "Pixel 7" },
     { engine: "chromium", device: "desktop" },
   ];
-  for (const run of runs) {
+  // DEVICE=iphone|android|desktop runs one browser profile (each suite then stays well under 5 minutes)
+  const pick = process.env.DEVICE;
+  for (const run of runs.filter((r) => !pick || (pick === "iphone" ? r.device === "iPhone 13" : pick === "android" ? r.device === "Pixel 7" : r.device === "desktop"))) {
     const b = run.engine === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
     for (const [w, h] of [[375, 667], [390, 844], [430, 932]]) {
       const tag = `${run.engine}/${run.device} ${w}x${h}`;

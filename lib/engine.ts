@@ -482,6 +482,8 @@ export async function handleTurn(input: TurnInput) {
       if (!localUsable) return await networkError(input.text, via);
       u = localU;
     }
+    // the traveller's words are shown once they are understood as a real request (never garbled words)
+    if (u.intent !== "unknown" || Object.keys(u.slots).length) showUser();
     const lang = replyLangFor(u.lang);
     setState({ lastLang: lang, lowConfidenceTurns: 0, recovery: null });
 

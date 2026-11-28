@@ -3,7 +3,7 @@
 # Usage: tests/e2e/run-ios-matrix.sh [baseUrl]   (start the app first; see tests/e2e/mock-railcore.ts for a local Rail Core)
 BASE="${1:-http://localhost:3002}"
 OUT="$(mktemp)"
-for e in webkit chromium; do for v in 375x667 390x844 430x932; do
+for e in ${ENGINES:-webkit chromium}; do for v in 375x667 390x844 430x932; do
 for s in "kal Delhi se Aligarh jana hai" "mujhe kal Delhi se Aligarh jana hai, koi train ho to batao" "मुझे कल दिल्ली से अलीगढ़ जाना है, कोई ट्रेन हो तो बताओ" "I want to go from Delhi to Aligarh tomorrow, show me trains"; do
   timeout 90 npx tsx tests/e2e/ios-voice.ts "$BASE" "$s" --engine=$e --viewport=$v 2>&1 | tail -1 | tee -a "$OUT"
 done; done; done
@@ -17,5 +17,5 @@ def ok(d):
             and len(d["userMessages"]) == 1 and d["pageErrors"] == 0)
 n = sum(ok(d) for d in rows)
 print(f"iOS-style matrix: {n}/{len(rows)} passed")
-sys.exit(0 if n == len(rows) == 24 else 1)
+sys.exit(0 if rows and n == len(rows) else 1)
 PY
