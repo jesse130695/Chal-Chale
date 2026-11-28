@@ -110,7 +110,6 @@ export async function checkPermission(): Promise<"granted" | "denied" | "prompt"
 /** iPhone and iPad (Safari and Chrome are both WebKit there). */
 export const IS_IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints ?? 0) > 1));
 
-let iosMicGranted = false;
 
 /**
  * Asks for the microphone. Call it synchronously inside the mic tap (before any await): the browser shows its
@@ -118,22 +117,11 @@ let iosMicGranted = false;
  * microphone stream left open next to speech recognition stops later sessions from hearing anything.
  */
 export async function requestMic(): Promise<"granted" | "denied" | "unsupported"> {
-  if (IS_IOS && iosMicGranted) return "granted";
   if (!navigator.mediaDevices?.getUserMedia) return IS_IOS ? "granted" : "unsupported";
-  if (!IS_IOS && stream) return "granted";
-  if (IS_IOS) {
-    try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
-      s.getTracks().forEach((t) => t.stop()); // permission only; recognition opens the microphone itself
-      iosMicGranted = true;
-      debugNote("microphone allowed");
-      return "granted";
-    } catch (e) {
-      const name = (e as { name?: string }).name;
-      debugNote(`microphone permission: ${name}`);
-      return name === "NotAllowedError" || name === "SecurityError" ? "denied" : "unsupported";
-    }
-  }
+  // one live microphone stream for the whole visit. On iPhone (Safari and Chrome) speech recognition hears
+  // nothing unless the page holds a live microphone stream, and a stream asked for again outside a tap may
+  // never start: so it is opened once, inside the first mic tap, and kept open.
+  if (stream && stream.getAudioTracks().some((t) => t.readyState === "live")) return "granted";
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     debugNote("microphone allowed");
@@ -256,7 +244,11 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
       h.onInterim(finalText, interimText);
       armEndpoint();
     };
+    // shown in the ?debug=1 log: does the recognizer receive sound at all?
+    (r as unknown as { onaudiostart: () => void }).onaudiostart = () => debugNote("recognizer: sound received");
+    (r as unknown as { onspeechstart: () => void }).onspeechstart = () => debugNote("recognizer: speech detected");
     r.onerror = (e) => {
+      if (gen === generation) debugNote(`recognizer error: ${e.error}`);
       if (gen !== generation || ended || rec !== r) return;
       if (e.error === "not-allowed" || e.error === "service-not-allowed") { h.onError("denied"); return; }
       // before any words: start again instead of failing (iOS reports aborted / no-speech / audio-capture early)
@@ -363,7 +355,7 @@ function stopAll(abort: boolean) {
   }
   rec = null;
   if (ctx) { void ctx.close().catch(() => undefined); ctx = null; }
-  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  // the microphone stream stays open for the visit (see requestMic); only Home/leaving the page releases it
   handlers?.onLevel(0);
 }
 
