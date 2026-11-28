@@ -4,10 +4,11 @@
 // so switching between them never restarts the trip.
 
 import { logEvent } from "./events";
-import { debugMark, debugTurnStart } from "./debug";
+import { debugMark, debugNote, debugTurnStart } from "./debug";
 import { shortDate, todayIST } from "./format";
 import { mergeTrip, parseLocal, detectLang } from "./nlu-local";
-import { learnedStations, registerStations, station } from "./sample-data";
+import { placeDistance } from "./phonetic";
+import { learnedStations, registerStations, station, STATIONS } from "./sample-data";
 import { getState, initialTrip, setState, type AppState, type PendingQuestion } from "./store";
 import { classOf, fareFor, type TrainResult } from "./trains";
 import type { ChatMessage, ClassCode, DemoBooking, ReplyLang, Trip } from "./types";
@@ -288,7 +289,7 @@ interface Understanding {
   stations?: { code: string; name: string; city: string; hi?: string }[];
 }
 
-const UNDERSTAND_TIMEOUT_MS = 8000;
+const UNDERSTAND_TIMEOUT_MS = 4000; // then the fast parser and one clarifying question
 const TRAINS_TIMEOUT_MS = 9000;
 
 async function understand(text: string, timeoutMs = UNDERSTAND_TIMEOUT_MS): Promise<Understanding> {
@@ -317,7 +318,7 @@ async function understand(text: string, timeoutMs = UNDERSTAND_TIMEOUT_MS): Prom
 }
 
 type Alternative = { kind: "date"; date: string; reason: string } | { kind: "class"; classCode: ClassCode; reason: string } | null;
-interface TrainsData { results: TrainResult[]; source: string; alternative: Alternative; stations?: { code: string; name: string; city: string }[] }
+interface TrainsData { results: TrainResult[]; source: string; alternative: Alternative; stations?: { code: string; name: string; city: string }[]; noData?: boolean }
 
 function rememberStations(list: { code: string; name: string; city: string; hi?: string }[] | undefined) {
   if (!list?.length) return;
@@ -350,19 +351,42 @@ function fetchTrains(trip: Trip): Promise<TrainsData> {
   return promise;
 }
 
+/** The device has no connection: the only case that shows "Network dheema hai". */
+export class OfflineError extends Error {}
+/** Train data could not be read (server error after a retry): said honestly, never as a slow network. */
+export class UnavailableError extends Error {}
+
+export const isOffline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+
 async function fetchTrainsNow(trip: Trip): Promise<TrainsData> {
   debugMark("trainsStart");
-  const res = await fetch("/api/trains", {
-    method: "POST",
-    signal: AbortSignal.timeout(TRAINS_TIMEOUT_MS),
-    headers: { "Content-Type": "application/json", "x-session-id": getState().sessionId ?? "" },
-    body: JSON.stringify({ trip }),
-  });
-  if (!res.ok) throw new Error(String(res.status));
-  const data = (await res.json()) as TrainsData;
-  rememberStations(data.stations);
-  debugMark("trainsEnd");
-  return data;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (isOffline()) throw new OfflineError("offline");
+    let res: Response;
+    try {
+      res = await fetch("/api/trains", {
+        method: "POST",
+        signal: AbortSignal.timeout(TRAINS_TIMEOUT_MS),
+        headers: { "Content-Type": "application/json", "x-session-id": getState().sessionId ?? "" },
+        body: JSON.stringify({ trip }),
+      });
+    } catch {
+      if (isOffline()) throw new OfflineError("offline");
+      if (attempt === 0) continue; // one retry on a timeout or dropped request
+      throw new UnavailableError("unreachable");
+    }
+    if (!res.ok) {
+      debugNote(`train search: HTTP ${res.status}`);
+      if (attempt === 0 && res.status >= 500) continue;
+      throw new UnavailableError(String(res.status));
+    }
+    const data = (await res.json()) as TrainsData & { debug?: { kind: string; railcoreError: string | null; railcoreCallsToday: number | null } };
+    if (data.debug) debugNote(`train search: ${data.debug.kind}${data.debug.railcoreError ? ` (Rail Core ${data.debug.railcoreError})` : ""}${data.debug.railcoreCallsToday != null && data.debug.railcoreCallsToday >= 0 ? `, Rail Core calls today ${data.debug.railcoreCallsToday}` : ""}`);
+    rememberStations(data.stations);
+    debugMark("trainsEnd");
+    return data;
+  }
+  throw new UnavailableError("unreachable");
 }
 
 export interface TurnInput {
@@ -439,8 +463,42 @@ export async function handleTurn(input: TurnInput) {
     // The lexicon reads route and date at once: start the train search and show the "understood" line now,
     // while the model's understanding runs in parallel.
     const local = parseLocal(input.text, today());
+    const pend = getState().pending;
+    const llang = replyLangFor(local.lang);
+
+    // answer to "Varanasi?" (medium-confidence station): Haan → use it, Nahi → ask which city with 3 closest
+    if (pend?.slot === "station-confirm") {
+      const yes = local.intent === "confirm" || /^(haan|haa|ha|han|yes|yeah|ji|sahi|हाँ|हां|जी)\b/iu.test(input.text.trim());
+      const no = local.intent === "deny" || /^(nahi|nahin|no|nope|galat|नहीं|ना)\b/iu.test(input.text.trim());
+      if (yes || no) {
+        showUser();
+        if (yes) {
+          setState({ trip: { ...getState().trip, [pend.role]: pend.code, trainNumber: undefined, seatId: undefined }, pending: null });
+          return await continueTrip(via, llang);
+        }
+        return await askWhichCity(pend.role, nearestTo(pend.heard, pend.code), via, llang);
+      }
+    }
+    // a one-word answer to "Kahan se?" / "Kahan jaana hai?" / "Kaunsa shehar?" fills the asked role
+    if (pend && (pend.slot === "from" || pend.slot === "to" || pend.slot === "station") && local.intent === "trip") {
+      const role = pend.slot === "station" ? pend.role : pend.slot;
+      const code = local.from && !local.to ? local.from : local.to && !local.from ? local.to : undefined;
+      if (code) { local.from = role === "from" ? code : local.from === code ? undefined : local.from; local.to = role === "to" ? code : local.to === code ? undefined : local.to; }
+      if (local.confirmStation) local.confirmStation.role = role;
+      if (local.unknownPlace) local.unknownPlace.role = role;
+    }
     const localTrip = mergeTrip(getState().trip, local);
-    if (local.intent === "trip" && !local.stationOptions && localTrip.from && localTrip.to && localTrip.date && localTrip.from !== localTrip.to) {
+    // medium match ("varnan" → Varanasi?): ask once before searching
+    if (local.intent === "trip" && local.confirmStation && !localTrip[local.confirmStation.role]) {
+      showUser();
+      setState({ trip: { ...localTrip, trainNumber: undefined, seatId: undefined }, lastLang: llang });
+      const c = local.confirmStation;
+      setState({ pending: { slot: "station-confirm", code: c.code, role: c.role, heard: c.heard } });
+      debugMark("questionShown");
+      await sayText(`${station(c.code).city}?`, via, llang, { kind: "station-confirm", data: { code: c.code, role: c.role } });
+      return;
+    }
+    if (local.intent === "trip" && !local.stationOptions && !local.unknownPlace && localTrip.from && localTrip.to && localTrip.date && localTrip.from !== localTrip.to) {
       const t: Trip = { ...localTrip, trainNumber: undefined, seatId: undefined };
       setState({ trip: t, pending: null, loading: `Checking availability for ${t.from} to ${t.to}…` });
       spec = { key: tripKey(t), promise: fetchTrains(t) };
@@ -451,6 +509,12 @@ export async function handleTurn(input: TurnInput) {
         sayQueued("understood", { from: t.from, to: t.to, date: t.date, classCode: t.classCode }, { via, lang: l });
         understoodFor = tripKey(t);
       }
+    }
+
+    // Fast path: the lexicon filled from, to and date (or recognised a clear request) → no model call at all.
+    if (spec) {
+      setState({ lastLang: llang, lowConfidenceTurns: 0, recovery: null });
+      return await runSearch(via, llang, spec.promise);
     }
 
     // The lexicon's own reading, used when the model is slow or unavailable (free tier: daily limit, slow days).
@@ -473,13 +537,18 @@ export async function handleTurn(input: TurnInput) {
     const localUsable = local.intent !== "unknown" && (local.intent !== "trip" || Object.keys(localSlots).length > 0 || Boolean(local.stationOptions));
     // When the lexicon already has the whole trip the model gets 2 s, when it understood something usable 2.5 s
     // (results within about 3 s even when the free-tier model is slow); otherwise the full 8 s.
+    const clearIntent = (["tatkal", "payment", "human", "out_of_scope", "repeat", "deny"] as const).includes(local.intent as "tatkal")
+      || (local.intent === "select" && local.selectIndex !== undefined && Boolean(getState().results?.length))
+      || (local.intent === "confirm" && (currentPath === "/booking/summary" || Boolean(getState().results?.length)));
     let u: Understanding;
     try {
-      u = await understand(input.text, spec ? 2000 : localUsable ? 2500 : UNDERSTAND_TIMEOUT_MS);
+      if (clearIntent) throw new Error("fast path"); // regex-clear request: answered without the model
+      u = await understand(input.text, UNDERSTAND_TIMEOUT_MS);
     } catch {
       // understanding timed out or failed: carry on with what the lexicon understood
       if (spec) return await runSearch(via, replyLangFor(local.lang), spec.promise);
-      if (!localUsable) return await networkError(input.text, via);
+      // only a device with no connection hears "Network dheema hai"; otherwise carry on with the fast parser
+      if (isOffline()) return await networkError(input.text, via);
       u = localU;
     }
     // the traveller's words are shown once they are understood as a real request (never garbled words)
@@ -544,6 +613,11 @@ export async function handleTurn(input: TurnInput) {
       const changedRoute = merged.from !== getState().trip.from || merged.to !== getState().trip.to || merged.date !== getState().trip.date || merged.classCode !== getState().trip.classCode;
       setState({ trip: { ...merged, trainNumber: changedRoute ? undefined : merged.trainNumber, seatId: changedRoute ? undefined : merged.seatId } });
     }
+    // a place neither the lexicon nor the model could resolve: "Kaunsa shehar?" with the 3 closest stations
+    if (local.unknownPlace && !u.station_options && !getState().trip[local.unknownPlace.role]) {
+      showUser();
+      return await askWhichCity(local.unknownPlace.role, local.unknownPlace.nearest, via, lang);
+    }
     if (u.station_options) {
       const pending: PendingQuestion = { slot: "station", options: u.station_options, role: u.station_role ?? (merged.to ? "from" : "to") };
       setState({ pending });
@@ -564,8 +638,6 @@ export async function handleTurn(input: TurnInput) {
       addMessage({ role: "assistant", text: u.reply || renderPhrase("not_understood", lang).display, via });
       return;
     }
-    const finalTrip = getState().trip;
-    if (spec && spec.key === tripKey(finalTrip) && !missingSlot(finalTrip)) return await runSearch(via, lang, spec.promise);
     await continueTrip(via, lang);
   } catch {
     // never a frozen screen: anything unexpected ends in the recovery state with the words kept
@@ -581,6 +653,7 @@ let understoodFor: string | null = null;
 
 async function networkError(text: string, via: "voice" | "chat") {
   const lang = replyLangFor(detectLang(text));
+  if (!isOffline()) return notUnderstood(text, via, lang); // the network is fine: never blame it
   if (via === "voice") {
     setState({ recovery: { reason: "network", captured: text, confidence: null, at: nowISO() }, voice: "error" });
     go("/assistant/recovery");
@@ -589,6 +662,43 @@ async function networkError(text: string, via: "voice" | "chat") {
     return;
   }
   addMessage({ role: "assistant", text: renderPhrase("network_error", lang).display, via, kind: "error", data: { retryText: text } });
+}
+
+/** Speak a short line that is not a fixed PRD phrase (station questions), showing it first. */
+async function sayText(text: string, via: "voice" | "chat", lang: ReplyLang, message?: Partial<ChatMessage>) {
+  addMessage({ role: "assistant", text, via, kind: "text", ...(message ?? {}) });
+  if (via === "voice" && getState().settings.speaker) {
+    setState({ voice: "responding" });
+    await speak({ text, lang, rate: getState().settings.speed });
+    if (getState().voice === "responding") setState({ voice: "idle" });
+  }
+}
+
+/** Closest stations to a misheard word (for the "Kaunsa shehar?" chips). */
+function nearestTo(heard: string, exclude?: string): string[] {
+  return STATIONS.map((st) => ({ code: st.code, d: Math.min(...st.aliases.map((a) => placeDistance(heard, a))) }))
+    .filter((x) => x.code !== exclude).sort((a, b) => a.d - b.d).slice(0, 3).map((x) => x.code);
+}
+
+/** No match for a place: "Kaunsa shehar? Dobara boliye ya type kijiye" with the 3 closest stations as chips. */
+async function askWhichCity(role: "from" | "to", options: string[], via: "voice" | "chat", lang: ReplyLang) {
+  setState({ pending: { slot: "station", options, role }, loading: null });
+  logEvent("clarifying_question_asked", { slot: "station" });
+  debugMark("questionShown");
+  const text = lang === "english" ? "Which city? Say it again or type it." : "Kaunsa shehar? Dobara boliye ya type kijiye.";
+  await sayText(text, via, lang, { kind: "station-choice", data: { options, role } });
+}
+
+/** Something went wrong but the device is online: the honest "didn't catch that" recovery, not "network slow". */
+async function notUnderstood(text: string, via: "voice" | "chat", lang: ReplyLang) {
+  if (via === "voice") {
+    setState({ recovery: { reason: "low-confidence", captured: text, confidence: null, at: nowISO() }, voice: "error" });
+    go("/assistant/recovery");
+    debugMark("recoveryShown");
+    await say("not_understood", {}, { via, lang, message: false });
+    return;
+  }
+  addMessage({ role: "assistant", text: renderPhrase("not_understood", lang).display, via, kind: "error", data: { retryText: text } });
 }
 
 /** Ask one missing detail, or search. */
@@ -621,13 +731,16 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
   let results: TrainResult[] = [];
   let source = "Sample data";
   let alternative: Alternative = null;
+  let noData = false;
   try {
     const data = await (pre ?? fetchTrains(t));
     results = data.results;
     source = data.source;
     alternative = data.alternative;
-  } catch {
+    noData = Boolean(data.noData);
+  } catch (e) {
     setState({ loading: null });
+    if (!(e instanceof OfflineError)) return showNoData(t, via, true);
     if (via === "voice") {
       setState({ recovery: { reason: "network", captured: getState().messages.filter((m) => m.role === "user").at(-1)?.text ?? "", confidence: null, at: nowISO() }, voice: "error" });
       go("/assistant/recovery");
@@ -637,6 +750,7 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
     return;
   }
   setState({ loading: null });
+  if (noData) return showNoData(t, via, false);
 
   if (!results.length) {
     setState({ results: null, resultsFor: null });
@@ -670,6 +784,29 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
   debugMark("resultsShown");
   // screen first, then speech: the brief follows the "understood" line in the queue
   if (via === "voice") void queueSpeech(() => playBriefNow());
+}
+
+/** Routes that always have live or labelled sample data (offered when a route has none). */
+export const DEMO_ROUTES: { from: string; to: string; label: string }[] = [
+  { from: "NDLS", to: "ALJN", label: "Delhi → Aligarh" },
+  { from: "NDLS", to: "BSB", label: "Delhi → Varanasi" },
+  { from: "NDLS", to: "LKO", label: "Delhi → Lucknow" },
+  { from: "NDLS", to: "AGC", label: "Delhi → Agra" },
+  { from: "NDLS", to: "JP", label: "Delhi → Jaipur" },
+  { from: "CSMT", to: "PUNE", label: "Mumbai → Pune" },
+  { from: "CSMT", to: "MAO", label: "Mumbai → Goa" },
+];
+
+/** No live or sample data for this route (or the data service could not be read): said honestly, never "network slow". */
+function showNoData(t: Trip, via: "voice" | "chat", unavailable: boolean) {
+  setState({ results: null, resultsFor: null, recovery: null, voice: via === "voice" ? "idle" : getState().voice });
+  go("/chat");
+  debugMark("resultsShown");
+  const route = `${station(t.from!).city} → ${station(t.to!).city}`;
+  const text = unavailable
+    ? `I couldn't read train data for ${route} just now. These routes have data you can try:`
+    : `There's no live or sample train data for ${route} in this prototype right now. These routes have data:`;
+  addMessage({ role: "assistant", text, via, kind: "no-data", data: { routes: DEMO_ROUTES.filter((r) => !(r.from === t.from && r.to === t.to)) } });
 }
 
 export async function playBrief() {
@@ -769,9 +906,10 @@ export async function confirmBooking(via: "voice" | "chat") {
     if (voiceSession(via)) await speakPhrase("confirmed", { ref: booking.reference }, s.lastLang);
   } catch {
     const lang = s.lastLang;
-    addMessage({ role: "assistant", text: renderPhrase("network_error", lang).display, via, kind: "error", data: { retryConfirm: true } });
+    const offline = isOffline();
+    addMessage({ role: "assistant", text: offline ? renderPhrase("network_error", lang).display : "The demo booking couldn't be saved just now. Please try again.", via, kind: "error", data: { retryConfirm: true } });
     setState({ saveError: true });
-    if (voiceSession(via)) await speakPhrase("network_error", {}, lang);
+    if (offline && voiceSession(via)) await speakPhrase("network_error", {}, lang);
     throw new Error("booking_failed");
   } finally {
     setState({ busy: false });
@@ -813,6 +951,9 @@ async function repeatTrip(u: Understanding, via: "voice" | "chat", lang: ReplyLa
 
 export function resetConversation() {
   stopSpeaking("navigate");
+  cancelQueuedSpeech();
+  understoodFor = null;
+  inflight.clear();
   setState({
     messages: [],
     trip: initialTrip(),
@@ -829,8 +970,24 @@ export function resetConversation() {
     voice: "idle",
     loading: null,
     dateChips: false,
+    busy: false,
+    awaitingConfirm: false,
+    listenNote: null,
+    soundHint: null,
+    // the next mic tap behaves like a first use: "Kahan chalna hai?", then listen
+    firstMicDone: false,
   });
   saveSession(true);
+}
+
+/** A selected train that is not booked yet (Start over asks before clearing it). */
+export function hasUnfinishedBooking(s: AppState = getState()) {
+  return Boolean(s.trip.trainNumber) && currentPath !== "/booking/confirmed";
+}
+
+/** Home: Voice Idle, keeping the conversation. */
+export function goHome() {
+  go("/assistant");
 }
 
 export function primeAudio() {

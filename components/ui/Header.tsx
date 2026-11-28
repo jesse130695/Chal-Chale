@@ -50,7 +50,7 @@ export function CircleButton({ onClick, label, children, className = "" }: { onC
 }
 
 /** Pattern A, row 1: logo, CHAL CHALE label, state title, bell, profile (Screens 2 and 4, Bookings, Discover). */
-export function HeaderA({ title, children }: { title: string; children?: ReactNode }) {
+export function HeaderA({ title, children, menu = true }: { title: string; children?: ReactNode; menu?: boolean }) {
   const unread = useApp((s) => s.bookings.length);
   return (
     <header className="relative z-20 shrink-0" style={{ paddingTop: "var(--safe-top)" }}>
@@ -60,6 +60,11 @@ export function HeaderA({ title, children }: { title: string; children?: ReactNo
           <p className="text-[11px] font-medium uppercase leading-[14px] tracking-[0.05em] text-[#6c6b79]">Chal Chale</p>
           <p className="font-display truncate text-[18.5px] font-semibold leading-[23px] tracking-[-0.02em] text-ink">{title}</p>
         </div>
+        {menu && (
+          <button type="button" aria-label="Menu" onClick={() => openSheet("menu")} className="press flex h-11 w-9 shrink-0 items-center justify-center text-ink">
+            <EllipsisVertical size={22} strokeWidth={2.2} aria-hidden />
+          </button>
+        )}
         <button type="button" aria-label="Demo booking updates" onClick={() => openSheet("bell")} className="press relative flex h-11 w-10 items-center justify-center text-ink">
           <Bell size={23} strokeWidth={1.8} aria-hidden />
           {unread > 0 && <span className="absolute right-[9px] top-[10px] size-2 rounded-full bg-[#E8577E] ring-2 ring-white" />}

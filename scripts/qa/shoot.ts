@@ -27,6 +27,7 @@ async function mockApis(page: Page) {
   await page.route("**/api/bookings**", (r) => r.fulfill({ json: { bookings } }));
   await page.route("**/api/speak", (r) => r.fulfill({ status: 503, json: { error: "qa" } }));
   await page.route("**/api/understand", async (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ status: 204, body: "" }); // warm-up ping
     const b = r.request().postDataJSON() as { transcript: string };
     const p = parseLocal(b.transcript, "2026-11-27");
     const slots: Partial<Trip> = {};
@@ -34,6 +35,7 @@ async function mockApis(page: Page) {
     return r.fulfill({ json: { intent: p.intent === "unknown" && Object.keys(slots).length ? "trip" : p.intent, slots, select_index: p.selectIndex ?? null, train_hint: p.trainHint ?? null, station_options: p.stationOptions ?? null, station_role: null, confidence: 0.9, lang: p.lang, reply: "", spoken_reply: "" } });
   });
   await page.route("**/api/trains", async (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ status: 204, body: "" }); // warm-up ping
     const { trip } = r.request().postDataJSON() as { trip: Trip };
     const results = searchTrains(SAMPLE_TRAINS, trip);
     return r.fulfill({ json: { results, source: "Sample data", alternative: results.length ? null : nearestAlternative(SAMPLE_TRAINS, trip) } });

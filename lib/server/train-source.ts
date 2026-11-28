@@ -1,7 +1,9 @@
 import "server-only";
+import { after } from "next/server";
 import { STATIONS } from "../sample-data";
 import type { ClassCode, Train, TrainClass, Trip } from "../types";
 import { supabaseAdmin } from "./supabase";
+import { EXTRA_SAMPLE_TRAINS } from "./sample-extra";
 
 // Train data adapter. TRAIN_SOURCE=sample (default) reads the labelled sample trains from Supabase.
 // TRAIN_SOURCE=railcore tries Rail Core first (https://ir.railcore.tech/v1, docs: railcore.tech/docs) and falls back
@@ -97,34 +99,139 @@ export function runsLabelOf(days: number[]): string {
   return set.map((d) => DAY_SHORT[d]).join(", ");
 }
 
-// Same route and date within 10 minutes (a prefetch while speaking, then the turn, a repeat): one Rail Core call.
-// Rail Core allows 100 calls a day on this key, so repeats never spend quota.
-const rcCache = new Map<string, { at: number; body: unknown }>();
+// ---------------------------------------------------------------- Rail Core: calls, cache and daily budget
+// Rail Core allows 100 calls a day on this key. Every successful answer is cached in Supabase Storage per route and
+// date for 6 hours (and in memory for 10 minutes). Calls are counted per IST day; from 90 onwards only the cache or
+// sample data is used until midnight IST. One search makes at most one Rail Core call (one retry on a timeout).
 
-async function railcoreTrains(trip: Trip, stations: Map<string, { code: string; name: string; city: string }>): Promise<Train[]> {
-  const key = process.env.RAILCORE_API_KEY;
+type RcBody = { success?: boolean; data?: { trains?: RailCoreTrain[] }; error?: { code?: string; message?: string } } | null;
+const mem = new Map<string, { at: number; body: RcBody }>();
+const BUCKET = "rail-cache";
+const CACHE_MS = 6 * 3600 * 1000;
+export const DAILY_BUDGET = 90;
+let bucketReady = false;
+
+// tests against a local Rail Core stand-in keep their own cache and counter
+const NS = () => (!process.env.RAILCORE_BASE_URL || process.env.RAILCORE_BASE_URL.includes("railcore.tech") ? "" : "test/");
+const istDay = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+
+async function ensureBucket() {
+  if (bucketReady) return;
+  try { await supabaseAdmin().storage.createBucket(BUCKET, { public: false }); } catch { /* exists */ }
+  bucketReady = true;
+}
+
+async function readJson<T>(path: string): Promise<T | null> {
+  try {
+    await ensureBucket();
+    const { data } = await supabaseAdmin().storage.from(BUCKET).download(path);
+    return data ? (JSON.parse(await data.text()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeJson(path: string, value: unknown) {
+  try {
+    await ensureBucket();
+    await supabaseAdmin().storage.from(BUCKET).upload(path, new Blob([JSON.stringify(value)], { type: "application/json" }), { upsert: true, contentType: "application/json" });
+  } catch { /* best effort */ }
+}
+
+// The day's call count is kept in memory and synced with Supabase at most every 30 s (writes never wait).
+let counter: { day: string; n: number; syncedAt: number } | null = null;
+
+/** Rail Core calls made today (IST), as counted by this app. */
+export async function callsToday(): Promise<number> {
+  const day = istDay();
+  if (counter && counter.day === day && Date.now() - counter.syncedAt < 30_000) return counter.n;
+  const stored = (await readJson<{ n: number }>(`${NS()}count/${day}.json`))?.n ?? 0;
+  counter = { day, n: Math.max(stored, counter?.day === day ? counter.n : 0), syncedAt: Date.now() };
+  return counter.n;
+}
+
+function setCount(n: number, extra: Record<string, unknown> = {}) {
+  const day = istDay();
+  counter = { day, n, syncedAt: counter?.day === day ? counter.syncedAt : Date.now() };
+  void writeJson(`${NS()}count/${day}.json`, { n, at: new Date().toISOString(), ...extra });
+}
+
+function rcUrl(trip: Trip) {
   const base = process.env.RAILCORE_BASE_URL || "https://ir.railcore.tech/v1";
-  if (!key) throw new Error("RAILCORE_API_KEY not set");
   const url = new URL(`${base}/routes/trains`);
   url.searchParams.set("from", trip.from!);
   url.searchParams.set("to", trip.to!);
   url.searchParams.set("date", trip.date!);
   url.searchParams.set("quota", "GN");
   url.searchParams.set("match", "city"); // "Delhi" covers New Delhi, Delhi Jn, Hazrat Nizamuddin and Anand Vihar
-  type Body = { success?: boolean; data?: { trains?: RailCoreTrain[] }; error?: { code?: string } } | null;
-  const cacheKey = url.toString();
-  const hit = rcCache.get(cacheKey);
-  let body: Body;
-  if (hit && Date.now() - hit.at < 600_000) body = hit.body as Body;
-  else {
-    const res = await fetch(url, { headers: { "X-RailCore-Key": key, Accept: "application/json" }, signal: AbortSignal.timeout(6000), cache: "no-store" });
-    body = (await res.json().catch(() => null)) as Body;
-    if (!res.ok || !body?.success) throw new Error(`Rail Core ${res.status} ${body?.error?.code ?? ""}`.trim());
-    rcCache.set(cacheKey, { at: Date.now(), body });
-    if (rcCache.size > 200) rcCache.delete(rcCache.keys().next().value!);
+  return url;
+}
+
+class RailCoreError extends Error {
+  constructor(public code: string) { super(`Rail Core ${code}`); }
+}
+
+/** One Rail Core call (retried once on a timeout only). Throws RailCoreError with the real code. */
+async function callRailCore(trip: Trip): Promise<RcBody> {
+  const key = process.env.RAILCORE_API_KEY;
+  if (!key) throw new RailCoreError("NO_KEY");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(rcUrl(trip), { headers: { "X-RailCore-Key": key, Accept: "application/json" }, signal: AbortSignal.timeout(2500), cache: "no-store" });
+      const body = (await res.json().catch(() => null)) as RcBody;
+      if (!res.ok || !body?.success) throw new RailCoreError(`${res.status} ${body?.error?.code ?? ""}`.trim());
+      return body;
+    } catch (e) {
+      const timeout = (e as Error).name === "TimeoutError" || (e as Error).name === "AbortError";
+      if (timeout && attempt === 0) continue; // a real timeout: retry once
+      if (e instanceof RailCoreError) throw e;
+      throw new RailCoreError(timeout ? "TIMEOUT" : "NETWORK");
+    }
   }
-  if (!body?.success) throw new Error("Rail Core");
-  const trains = body.data?.trains ?? [];
+  throw new RailCoreError("TIMEOUT");
+}
+
+export interface RailCoreResult {
+  body: RcBody | null;
+  kind: "live" | "cache" | "stale-cache" | "none";
+  error?: string;
+  calls: number;
+  cachedAt?: string;
+}
+
+/** Cache first (memory 10 min, Supabase 6 h), then one live call within the daily budget, then a stale cache. */
+async function railcoreBody(trip: Trip): Promise<RailCoreResult> {
+  const key = `${trip.from}-${trip.to}-${trip.date}`;
+  const m = mem.get(key);
+  if (m && Date.now() - m.at < 600_000) return { body: m.body, kind: "cache", calls: -1, cachedAt: new Date(m.at).toISOString() };
+  const [stored, used] = await Promise.all([readJson<{ at: number; body: RcBody }>(`${NS()}trains/${key}.json`), callsToday()]);
+  if (stored && Date.now() - stored.at < CACHE_MS) {
+    mem.set(key, stored);
+    return { body: stored.body, kind: "cache", calls: -1, cachedAt: new Date(stored.at).toISOString() };
+  }
+  if (used >= DAILY_BUDGET) {
+    return stored ? { body: stored.body, kind: "stale-cache", error: "DAILY_BUDGET", calls: used, cachedAt: new Date(stored.at).toISOString() } : { body: null, kind: "none", error: "DAILY_BUDGET", calls: used };
+  }
+  let calls = used + 1;
+  setCount(calls);
+  try {
+    const body = await callRailCore(trip);
+    const entry = { at: Date.now(), body };
+    mem.set(key, entry);
+    if (mem.size > 300) mem.delete(mem.keys().next().value!);
+    void writeJson(`${NS()}trains/${key}.json`, entry);
+    return { body, kind: "live", calls };
+  } catch (e) {
+    const code = e instanceof RailCoreError ? e.code : "ERROR";
+    console.warn(`[trains] Rail Core error ${code} (calls today ${calls})`);
+    // Rail Core says the daily limit is used up: record that, so no more calls are made until midnight IST
+    if (code.startsWith("429")) { calls = Math.max(calls, 100); setCount(calls, { limit: true }); }
+    return stored ? { body: stored.body, kind: "stale-cache", error: code, calls, cachedAt: new Date(stored.at).toISOString() } : { body: null, kind: "none", error: code, calls };
+  }
+}
+
+function parseRailCore(body: RcBody, trip: Trip, stations: Map<string, { code: string; name: string; city: string }>, source: "Rail Core" | "Sample data"): Train[] {
+  const trains = body?.data?.trains ?? [];
   const out: Train[] = [];
   const cityOf = (code: string) => STATIONS.find((s) => s.code === code)?.city;
   for (const t of trains) {
@@ -158,7 +265,7 @@ async function railcoreTrains(trip: Trip, stations: Map<string, { code: string; 
       spokenName: t.extended_train_name || t.train_name,
       runsOn,
       runsLabel: runsLabelOf(runsOn),
-      updatedAt,
+      updatedAt: source === "Rail Core" ? updatedAt : undefined,
       from: t.from_station_code || trip.from!,
       to: t.to_station_code || trip.to!,
       departure: t.departure_time.slice(0, 5),
@@ -168,11 +275,16 @@ async function railcoreTrains(trip: Trip, stations: Map<string, { code: string; 
       // shown when no class is asked for: the everyday class first (CC on chair-car trains, 3A on sleepers)
       primaryClass: (["CC", "3A", "2A", "SL", "EC", "1A"] as ClassCode[]).find((c) => classes.some((x) => x.code === c)) ?? classes[0].code,
       classes,
-      source: "Rail Core",
+      source,
     });
   }
   return out;
 }
+
+// Recorded Rail Core answers used as labelled sample data when Rail Core cannot be reached and nothing is cached.
+const RECORDED: Record<string, () => Promise<RcBody>> = {
+  "NDLS-ALJN": async () => (await import("./recorded/ndls-aljn.json")).default as unknown as RcBody,
+};
 
 function tidy(name: string): string {
   // "VARANASI JUNCTION" → "Varanasi Jn"; already tidy names are kept
@@ -181,29 +293,65 @@ function tidy(name: string): string {
   return t.replace(/\bJunction\b/, "Jn").replace(/\bJn\.?/, "Jn");
 }
 
-/** Sample trains only exist for the sample routes; a failure to read them never hides Rail Core's answer. */
+/** Labelled sample trains: Supabase sample table, plus the extra demo routes, plus recorded Rail Core answers. */
+const sampleMemo = new Map<string, { at: number; trains: Train[] }>();
+async function sampleFor(trip: Trip, stations: Map<string, { code: string; name: string; city: string }>): Promise<Train[]> {
+  const mk = `${trip.from}-${trip.to}`;
+  let fromDb: Train[];
+  const hit = sampleMemo.get(mk);
+  if (hit && Date.now() - hit.at < 600_000) fromDb = hit.trains;
+  else { fromDb = await sampleSafe(trip.from, trip.to); sampleMemo.set(mk, { at: Date.now(), trains: fromDb }); }
+  const extra = EXTRA_SAMPLE_TRAINS.filter((t) => t.from === trip.from && t.to === trip.to);
+  let recorded: Train[] = [];
+  const rec = RECORDED[`${trip.from}-${trip.to}`];
+  if (rec) recorded = parseRailCore(await rec(), trip, stations, "Sample data");
+  return [...fromDb, ...extra, ...recorded];
+}
+
+export interface TrainsForResult extends TrainSourceResult {
+  kind: "live" | "cache" | "stale-cache" | "sample" | "none";
+  calls?: number;
+}
+
+/**
+ * Train data for a trip: Rail Core (cache first, then one live call within the daily budget), else labelled
+ * sample data. kind "none" means neither live nor sample data exists for this route (shown honestly).
+ */
+export async function trainsFor(trip: Trip): Promise<TrainsForResult> {
+  const stations = new Map<string, { code: string; name: string; city: string }>();
+  if ((process.env.TRAIN_SOURCE ?? "sample") === "railcore" && trip.from && trip.to && trip.date) {
+    const sampleStations = new Map<string, { code: string; name: string; city: string }>();
+    const sampleP = sampleFor(trip, sampleStations).catch(() => [] as Train[]);
+    const rcP = railcoreBody(trip);
+    // Rail Core slower than 1.5 s and sample data exists: show the sample now; Rail Core finishes in the
+    // background and its answer is cached for the next search (update quietly)
+    const quick = await Promise.race([rcP, new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+    let rc = quick;
+    if (!rc) {
+      const sample = await sampleP;
+      if (sample.length) {
+        try { after(() => rcP.then(() => undefined)); } catch { void rcP; }
+        return { trains: sample, source: "Sample data", stations: [...sampleStations.values()], routeMatched: true, kind: "sample", railcoreError: "SLOW" };
+      }
+      rc = await rcP;
+    }
+    if (rc.body) {
+      const trains = parseRailCore(rc.body, trip, stations, "Rail Core");
+      if (trains.length) return { trains, source: "Rail Core", stations: [...stations.values()], routeMatched: true, kind: rc.kind, railcoreError: rc.error, calls: rc.calls };
+    }
+    const sample = await sampleP;
+    const error = rc.error ?? (rc.body ? "EMPTY" : undefined);
+    if (sample.length) return { trains: sample, source: "Sample data", stations: [...sampleStations.values()], routeMatched: true, kind: "sample", railcoreError: error, calls: rc.calls };
+    return { trains: [], source: "Sample data", kind: "none", railcoreError: error, calls: rc.calls };
+  }
+  const sample = await sampleFor(trip, stations);
+  return { trains: sample, source: "Sample data", stations: [...stations.values()], routeMatched: true, kind: sample.length ? "sample" : "none" };
+}
+
 async function sampleSafe(from?: string, to?: string): Promise<Train[]> {
   try {
     return await sampleTrains(from, to);
   } catch {
     return [];
   }
-}
-
-export async function trainsFor(trip: Trip): Promise<TrainSourceResult> {
-  if ((process.env.TRAIN_SOURCE ?? "sample") === "railcore" && trip.from && trip.to && trip.date) {
-    const stations = new Map<string, { code: string; name: string; city: string }>();
-    try {
-      const trains = await railcoreTrains(trip, stations);
-      if (trains.length) return { trains, source: "Rail Core", stations: [...stations.values()], routeMatched: true };
-      console.warn("[trains] Rail Core returned no trains; labelled sample data used");
-      return { trains: await sampleSafe(trip.from, trip.to), source: "Sample data", railcoreError: "empty" };
-    } catch (e) {
-      // labelled sample data where the route has it (PRD fallback)
-      const msg = (e as Error).message.slice(0, 80);
-      console.warn(`[trains] Rail Core unavailable (${msg}); labelled sample data used`);
-      return { trains: await sampleSafe(trip.from, trip.to), source: "Sample data", railcoreError: msg };
-    }
-  }
-  return { trains: await sampleTrains(trip.from, trip.to), source: "Sample data" };
 }

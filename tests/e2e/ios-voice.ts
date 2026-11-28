@@ -16,6 +16,12 @@ const answer = arg("answer") ?? ""; // reply to a follow-up question (second lis
   const ctx = await b.newContext({ ...(engine === "webkit" ? devices["iPhone 13"] : {}), viewport: { width: vw, height: vh } });
   await ctx.addInitScript({ content: `
     window.__t = { starts: 0, lastWordAt: 0 };
+    // when the processing state first shows (after the words end)
+    new MutationObserver(function () {
+      if (!window.__t.speechEndAt || window.__t.procAt) return;
+      var txt = document.body ? document.body.innerText : "";
+      if (/Processing…|Understanding your journey|Select Train & Pick Seats/.test(txt)) window.__t.procAt = Date.now();
+    }).observe(document, { subtree: true, childList: true, characterData: true });
     // silent microphone stream (no hardware in the test browser)
     var fakeGum = function () {
       var C = window.AudioContext || window.webkitAudioContext; var c = new C(); var o = c.createOscillator(); var g = c.createGain(); g.gain.value = 0;
@@ -98,7 +104,9 @@ const answer = arg("answer") ?? ""; // reply to a follow-up question (second lis
   const t = await p.evaluate(() => (window as any).__t);
   const debugPanel = debug ? (await p.getByRole("status").filter({ hasText: "debug" }).innerText().catch(() => "")).replace(/\n/g, " | ") : undefined;
   // submitted = the turn starts (its understanding request); a train search may already have started while speaking
-  const submitAt = req.find((r) => r.at >= speechEnd && r.what.startsWith("understand"))?.at ?? 0;
+  // submitted = the app ended listening by itself (or sent the words for understanding, whichever came first)
+  const understandAt = req.find((r) => r.at >= speechEnd && r.what.startsWith("understand"))?.at ?? 0;
+  const submitAt = [understandAt, t.stoppedAt ?? 0].filter((x) => x >= speechEnd).sort((a, b) => a - b)[0] ?? 0;
   const chat = outcome === "RESULTS" ? await p.locator("main").innerText() : "";
   const n = [...chat.matchAll(/Found (\d+) direct/g)].map((m) => m[1]);
   // one results object: the count in the intro, the voice brief and the list agree; the route chip and card stations
@@ -111,6 +119,7 @@ const answer = arg("answer") ?? ""; // reply to a follow-up question (second lis
   console.log(JSON.stringify({
     engine, viewport: `${vw}x${vh}`, sentence, outcome,
     submitMsAfterSpeechEnd: submitAt ? submitAt - speechEnd : null,
+    processingMsAfterSpeechEnd: t.procAt ? t.procAt - speechEnd : null,
     submitMsAfterDoneTap: doneTappedAt && submitAt ? submitAt - doneTappedAt : null,
     resultsMsAfterSpeechEnd: outcome === "RESULTS" ? resultsAt - speechEnd : null,
     outcomeMsAfterSpeechEnd: outcome !== "STUCK" ? resultsAt - speechEnd : null,

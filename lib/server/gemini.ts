@@ -94,7 +94,9 @@ Traveller said: ${JSON.stringify(input.transcript)}`;
     contents: [{ role: "user", parts: [{ text: user }] }],
   };
   const attempts = [
-    { ...base, generationConfig: { temperature: 0.1, responseFormat: { text: { mimeType: "application/json", schema: SCHEMA } } } },
+    // minimal thinking (this model rejects a thinking budget of 0) and a small JSON answer: the fastest call
+    { ...base, generationConfig: { temperature: 0.1, maxOutputTokens: 400, thinkingConfig: { thinkingLevel: "minimal" }, responseFormat: { text: { mimeType: "application/json", schema: SCHEMA } } } },
+    { ...base, generationConfig: { temperature: 0.1, maxOutputTokens: 400, thinkingConfig: { thinkingLevel: "minimal" }, responseMimeType: "application/json", responseSchema: SCHEMA } },
     { ...base, generationConfig: { temperature: 0.1, responseMimeType: "application/json", responseSchema: SCHEMA } },
   ];
   let lastErr = "";
@@ -103,7 +105,7 @@ Traveller said: ${JSON.stringify(input.transcript)}`;
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key() },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(6500),
+      signal: AbortSignal.timeout(3500), // the app then carries on with the fast parser
       cache: "no-store",
     });
     if (res.status === 400) {

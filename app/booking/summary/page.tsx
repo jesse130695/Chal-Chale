@@ -9,7 +9,7 @@ import { CompanionRow, DestinationBanner, SummaryCard } from "@/components/booki
 import { bookingView, confirmBooking } from "@/lib/engine";
 import { setState, useApp } from "@/lib/store";
 import { stopSpeaking } from "@/lib/voice/player";
-import { listenHere, stopHere } from "@/lib/voice/controller";
+import { listenHere, stopHere , isStartingOver } from "@/lib/voice/controller";
 import { StatusPill } from "@/components/ui/bits";
 
 export default function BookingSummary() {
@@ -18,7 +18,7 @@ export default function BookingSummary() {
   const v = bookingView(s);
 
   useEffect(() => {
-    if (s.hydrated && !v) router.replace("/chat");
+    if (s.hydrated && !v && !isStartingOver()) router.replace("/chat");
   }, [s.hydrated, v, router]);
 
   // after a spoken read-back, listen for the answer here ("haan, book karo")

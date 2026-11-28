@@ -26,18 +26,26 @@ export async function POST(req: NextRequest) {
     quota: "GN",
   };
   try {
-    const { trains, source, stations, routeMatched, railcoreError } = await trainsFor(trip);
-    // live data could not be checked and the sample data has no such route: say so honestly (never "no trains")
-    if (railcoreError && railcoreError !== "empty" && !trains.length) {
-      return NextResponse.json({ error: "train data unavailable", unavailable: true }, { status: 503 });
+    const { trains, source, stations, routeMatched, railcoreError, kind, calls } = await trainsFor(trip);
+    // where the answer came from, for the ?debug=1 panel (no keys, no personal data)
+    const debug = { kind, railcoreError: railcoreError ?? null, railcoreCallsToday: calls ?? null };
+    const headers = { "x-train-source": `${kind}${railcoreError ? `; rail core ${railcoreError}` : ""}` };
+    if (kind === "none") {
+      // neither live nor sample data for this route: said honestly, with the routes that do have data
+      return NextResponse.json({ results: [], source, alternative: null, stations: [], noData: true, debug }, { headers });
     }
     const opts = { routeMatched };
     let results = searchTrains(trains, trip, opts);
     // a stated departure window is a preference: if nothing leaves in it, show the day's trains instead
     if (!results.length && trip.timing) results = searchTrains(trains, { ...trip, timing: undefined }, opts);
     const alternative = results.length ? null : nearestAlternative(trains, trip, opts);
-    return NextResponse.json({ results, source, alternative, stations: stations ?? [] });
+    return NextResponse.json({ results, source, alternative, stations: stations ?? [], debug }, { headers });
   } catch {
     return NextResponse.json({ error: "Train data unavailable" }, { status: 503 });
   }
+}
+
+/** Warm-up ping when the app loads (removes the cold start before the first real request). */
+export async function GET() {
+  return new NextResponse(null, { status: 204 });
 }

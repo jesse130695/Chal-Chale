@@ -3,7 +3,8 @@
 // the model's output (station codes must exist in the lexicon, dates must be real and in the future).
 
 import { addDays, parseISODate } from "./format";
-import { STATIONS } from "./sample-data";
+import { STATIONS, station } from "./sample-data";
+import { placeDistance } from "./phonetic";
 import type { ClassCode, ReplyLang, Trip } from "./types";
 
 export type Intent =
@@ -13,6 +14,7 @@ export interface Highlight {
   start: number;
   end: number;
   kind: "station" | "date" | "class";
+  fix?: string; // the station the app understood when the words were misheard ("Varanasi")
 }
 
 export interface LocalParse {
@@ -26,6 +28,9 @@ export interface LocalParse {
   selectIndex?: number; // 0-based ("pehla wala")
   trainHint?: string; // "kashi", "vande bharat"
   stationOptions?: [string, string]; // ambiguous station: two closest codes
+  corrected?: Partial<Record<"from" | "to", string>>; // misheard words corrected to a station (strong match)
+  confirmStation?: { code: string; role: "from" | "to"; heard: string }; // medium match: ask "Varanasi?"
+  unknownPlace?: { heard: string; role: "from" | "to"; nearest: string[] }; // no match: ask with 3 closest
   highlights: Highlight[];
   lang: ReplyLang;
 }
@@ -65,16 +70,51 @@ function lev(a: string, b: string): number {
   return dp[a.length][b.length];
 }
 
-interface StationHit { code: string; start: number; end: number; exact: boolean }
+interface StationHit { code: string; start: number; end: number; exact: boolean; heard?: string }
 
-function findStations(text: string): { hits: StationHit[]; ambiguous?: [string, string] } {
+// words that are never place names (Roman and Devanagari)
+const NOT_PLACE = /^(chahiye|subah|shaam|sham|raat|december|november|january|february|march|april|june|july|august|september|october|tomorrow|today|chair|sleeper|executive|kitne|jaana|jana|chalna|kaunsi|wala|wali|pehla|pehli|doosra|book|karo|kardo|tatkal|seats?|check|same|last|time|baar|jaisa|liye|vande|bharat|express|trains?|morning|evening|night|confirm|please|mujhe|hamein|humein|batao|bataiye|dikhao|show|want|from|hain|koyi|koi|going|need|ticket|tickets|aana|kahan|kaun|kitna|chalo|jaldi|parso|parson|abhi|sunday|monday|tuesday|wednesday|thursday|friday|saturday|hai|hoon|aur|tak|wale|agle|next|this|class|seat|window|lower|upper|middle|ladies|general|quota|sabse|sasta|fast|fastest|cheap|cheapest|direct|kitni|kitne|kaise|kyun|haan|nahi|nahin|theek|accha|achha|thank|thanks|hello|namaste|travel|journey|yatra|safar|ghar|jaa|raha|rahi|rahe|hu|ho|to|the|and|for|with|kal|aaj|मुझे|जाना|जाने|है|हैं|कल|आज|परसों|के|लिए|ट्रेन|ट्रेनें|बताओ|बताइए|दिखाओ|कोई|हो|तो|से|को|का|की|चाहिए|टिकट|सुबह|शाम|रात|वाला|पहला|बुक|करो|और|तक|जानकारी|यात्रा)$/u;
+
+const SURE = 0.2; // strong match: used directly
+const UNSURE = 0.4; // medium match: asked once ("Varanasi?")
+
+function bestPlaces(heard: string): { code: string; d: number }[] {
+  const byCode = new Map<string, number>();
+  for (const st of STATIONS) {
+    let best = 1;
+    for (const a of st.aliases) {
+      if (a.length < 3 && a !== heard) continue;
+      const d = placeDistance(heard, a);
+      if (d < best) best = d;
+    }
+    byCode.set(st.code, best);
+  }
+  return [...byCode.entries()].map(([code, d]) => ({ code, d })).sort((x, y) => x.d - y.d);
+}
+
+interface StationFind {
+  hits: StationHit[];
+  ambiguous?: [string, string];
+  unsure?: { code: string; start: number; end: number; heard: string; role: "from" | "to" };
+  unknown?: { heard: string; start: number; end: number; nearest: string[]; role: "from" | "to" };
+}
+
+/** Where a word sits in the sentence: before "se"/"से"/after "from" = origin; after "se"/"to", before "jana"/"tak" = destination. */
+function roleAt(text: string, start: number, end: number): "from" | "to" | null {
+  const after = text.slice(end, end + 14).toLowerCase();
+  const before = text.slice(Math.max(0, start - 8), start).toLowerCase();
+  if (/^\s*(se|से|say)(?![\p{L}\p{M}])/u.test(after) || /from\s*$/.test(before)) return "from";
+  if (/(^|\s)(se|से|to)\s*$/u.test(before) || /^\s*(ke liye|tak|jaana|jana|jaana|chalna|को|के लिए|तक|जाना)/u.test(after)) return "to";
+  return null;
+}
+
+function findStations(text: string): StationFind {
   const lower = text.toLowerCase();
   const hits: StationHit[] = [];
   // exact alias matches, longest first
-  const aliases = ALIASES;
   const taken: [number, number][] = [];
-  for (const { code, a } of aliases) {
-    const re = new RegExp(`(^|[^\\p{L}])(${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=$|[^\\p{L}])`, "giu");
+  for (const { code, a } of ALIASES) {
+    const re = new RegExp(`(^|[^\\p{L}\\p{M}])(${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=$|[^\\p{L}\\p{M}])`, "giu");
     let m: RegExpExecArray | null;
     while ((m = re.exec(lower))) {
       const start = m.index + m[1].length;
@@ -86,22 +126,33 @@ function findStations(text: string): { hits: StationHit[]; ambiguous?: [string, 
     }
   }
   if (hits.length >= 2) return { hits: hits.sort((a, b) => a.start - b.start) };
-  // fuzzy: words of 4+ letters near an alias (misheard station)
-  const words = [...lower.matchAll(/\p{L}{4,}/gu)];
-  let ambiguous: [string, string] | undefined;
-  for (const w of words) {
-    const start = w.index!;
-    const end = start + w[0].length;
-    if (taken.some(([s, e]) => start < e && end > s)) continue;
-    if (/^(chahiye|subah|shaam|raat|december|november|january|february|march|april|june|july|august|september|october|tomorrow|today|chair|sleeper|executive|kitne|jaana|jana|chalna|kaunsi|wala|pehla|book|karo|tatkal|seats|check|same|last|time|baar|jaisa|liye|vande|bharat|express|trains?|morning|evening|night|confirm|please|mujhe|batao|bataiye|dikhao|show|want|from|hain|koyi|going|need|ticket|tickets|aana|kahan|kaun|kitna|hamein|humein|chalo|jaldi|parso|abhi|sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/.test(w[0])) continue;
-    const scored = STATIONS.map((s) => ({ code: s.code, d: Math.min(...s.aliases.filter((a) => !/[ऀ-ॿ]/.test(a)).map((a) => lev(w[0], a))) })).sort((a, b) => a.d - b.d);
-    const best = scored[0];
-    if (best.d <= 2 && best.d <= Math.floor(w[0].length / 3)) {
-      if (scored[1].d - best.d <= 1 && scored[1].d <= 3) ambiguous = [best.code, scored[1].code];
-      else hits.push({ code: best.code, start, end, exact: false });
+
+  // fuzzy and sound-alike: words in the origin/destination positions first, then any other long word
+  const words = [...lower.matchAll(/[\p{L}\p{M}]+/gu)]
+    .map((w) => ({ w: w[0], start: w.index!, end: w.index! + w[0].length }))
+    .filter((x) => !taken.some(([s, e]) => x.start < e && x.end > s) && !NOT_PLACE.test(x.w) && x.w.length >= 3);
+  const out: StationFind = { hits };
+  const filled = new Set(hits.map((h) => roleAt(text, h.start, h.end) ?? "any"));
+  const cands = words
+    .map((x) => ({ ...x, role: roleAt(text, x.start, x.end) }))
+    .sort((a, b) => Number(Boolean(b.role)) - Number(Boolean(a.role)));
+  for (const c of cands) {
+    if (hits.length >= 2) break;
+    if (!c.role && c.w.length < 4) continue;
+    const ranked = bestPlaces(c.w).filter((r) => !hits.some((h) => h.code === r.code));
+    const [best, second] = ranked;
+    if (best.d <= SURE) {
+      if (second && second.d - best.d < 0.04 && second.d <= SURE) out.ambiguous = [best.code, second.code];
+      else hits.push({ code: best.code, start: c.start, end: c.end, exact: false, heard: c.w });
+      continue;
     }
+    if (!c.role) continue; // outside a place position only strong matches count
+    if (filled.has(c.role)) continue;
+    if (best.d <= UNSURE && !out.unsure) out.unsure = { code: best.code, start: c.start, end: c.end, heard: c.w, role: c.role };
+    else if (!out.unknown && !out.unsure) out.unknown = { heard: c.w, start: c.start, end: c.end, nearest: ranked.slice(0, 3).map((r) => r.code), role: c.role };
   }
-  return { hits: hits.sort((a, b) => a.start - b.start), ambiguous };
+  out.hits = hits.sort((a, b) => a.start - b.start);
+  return out;
 }
 
 function futureDate(today: string, month: number, day: number): string | undefined {
@@ -155,7 +206,7 @@ export function parseLocal(input: string, today: string): LocalParse {
   if (/^(nahi|nahin|no|mat|नहीं)(?![\p{L}\p{M}])/iu.test(n) && out.intent === "unknown") out.intent = "deny";
 
   // stations
-  const { hits, ambiguous } = findStations(text);
+  const { hits, ambiguous, unsure, unknown } = findStations(text);
   const fromMarker = (h: StationHit) => {
     const after = text.slice(h.end, h.end + 8).toLowerCase();
     const before = text.slice(Math.max(0, h.start - 6), h.start).toLowerCase();
@@ -173,8 +224,16 @@ export function parseLocal(input: string, today: string): LocalParse {
     const h = hits[0];
     if (fromMarker(h)) out.from = h.code; else out.to = h.code;
   }
-  for (const h of hits) out.highlights.push({ start: h.start, end: h.end, kind: "station" });
+  for (const h of hits) out.highlights.push({ start: h.start, end: h.end, kind: "station", fix: h.exact ? undefined : station(h.code).city });
+  for (const h of hits) if (!h.exact) (out.corrected ??= {})[out.from === h.code ? "from" : "to"] = h.heard ?? "";
   if (ambiguous && !(out.from && out.to)) out.stationOptions = ambiguous;
+  // a place heard in the origin/destination position that is only a medium match: ask once ("Varanasi?")
+  if (unsure && !out[unsure.role]) {
+    out.confirmStation = { code: unsure.code, role: unsure.role, heard: unsure.heard };
+    out.highlights.push({ start: unsure.start, end: unsure.end, kind: "station", fix: `${station(unsure.code).city}?` });
+  } else if (unknown && !out[unknown.role]) {
+    out.unknownPlace = { heard: unknown.heard, role: unknown.role, nearest: unknown.nearest };
+  }
 
   // date
   const lower = text.toLowerCase();

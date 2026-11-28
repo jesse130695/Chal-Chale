@@ -12,6 +12,7 @@ import { getState, setState, useApp } from "@/lib/store";
 import { renderPhrase } from "@/lib/voice/phrases";
 import { stopSpeaking } from "@/lib/voice/player";
 import { leaveListening, listenAgain, retryMic } from "@/lib/voice/controller";
+import { StartOverButton } from "@/components/app/StartOver";
 
 export default function VoiceRecovery() {
   const router = useRouter();
@@ -94,6 +95,7 @@ export default function VoiceRecovery() {
             <OptionRow tone="pink" icon={<Keyboard size={19} strokeWidth={1.9} className="text-ink-2" aria-hidden />} title="Type in Hindi or English" sub="E.g., “Delhi to Varanasi kal sham”" onClick={typeInstead} />
             <OptionRow tone="blue" icon={<CalendarDays size={19} strokeWidth={1.9} className="text-ink-2" aria-hidden />} title="Use a specific travel date" sub="Say “Tomorrow” or “Friday evening”" onClick={specificDate} />
           </div>
+          <StartOverButton className="mt-[10px]" />
           <p className="mt-[18px] flex gap-2 rounded-2xl bg-blue-50 px-3 py-3 text-[13.4px] leading-[20px] text-ink-2">
             <Lightbulb size={16} strokeWidth={1.9} className="mt-0.5 shrink-0 text-ink-2" aria-hidden />
             <span>Traveling through noisy junctions? You can switch languages anytime by saying “Hindi bolo”.</span>

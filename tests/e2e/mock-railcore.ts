@@ -6,10 +6,19 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/railcore-ndls-aljn.json", import.meta.url), "utf8"));
 const port = Number(process.argv[2] ?? 4010);
+// MOCK_MODE=ok (default) | limit (every call answers 429 RATE_LIMITED) | timeout (never answers); can be changed
+// while running: GET /mode/<name>
+let mode = process.env.MOCK_MODE ?? "ok";
+let calls = 0;
 createServer((req, res) => {
   const u = new URL(req.url ?? "/", "http://x");
   res.setHeader("content-type", "application/json");
+  if (u.pathname.startsWith("/mode/")) { mode = u.pathname.slice(6); calls = 0; return res.end(JSON.stringify({ mode })); }
+  if (u.pathname === "/calls") return res.end(JSON.stringify({ calls, mode }));
   if (u.pathname === "/v1/routes/trains") {
+    calls++;
+    if (mode === "limit") { res.statusCode = 429; return res.end(JSON.stringify({ success: false, error: { code: "RATE_LIMITED", message: "Daily rate limit exceeded" } })); }
+    if (mode === "timeout") return; // never answers
     console.log(`trains ${u.searchParams.get("from")}-${u.searchParams.get("to")} ${u.searchParams.get("date")}`);
     const from = u.searchParams.get("from"), to = u.searchParams.get("to"), date = u.searchParams.get("date");
     const hit = from === "NDLS" && to === "ALJN";

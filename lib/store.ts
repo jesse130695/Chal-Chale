@@ -13,7 +13,8 @@ export interface Settings {
 
 export type PendingQuestion =
   | { slot: "date" | "from" | "to" | "passengers" }
-  | { slot: "station"; options: [string, string]; role: "from" | "to" };
+  | { slot: "station"; options: string[]; role: "from" | "to" }
+  | { slot: "station-confirm"; code: string; role: "from" | "to"; heard: string };
 
 export interface RecoveryInfo {
   reason: "low-confidence" | "no-speech" | "network" | "mic-denied";
@@ -70,7 +71,7 @@ export interface AppState {
   listenNote: string | null; // Screen 3 status while recognition retries in the other language
 }
 
-export type SheetKind = "bell" | "profile" | "settings" | "menu" | "seat" | "modify" | "plus" | "help" | "catering";
+export type SheetKind = "startover" | "bell" | "profile" | "settings" | "menu" | "seat" | "modify" | "plus" | "help" | "catering";
 
 export const initialTrip = (): Trip => ({ passengers: 1, quota: "GN" });
 

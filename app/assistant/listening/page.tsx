@@ -77,7 +77,7 @@ export default function VoiceListening() {
   const statusText = voice === "processing" ? "Understanding your journey…" : paused ? "Paused. Tap the mic to keep speaking or tap done." : listenNote ?? "Listening to you… Keep speaking or tap done.";
 
   const onMic = () => {
-    if (voice === "listening" && !isPaused()) return finishListening();
+    if ((voice === "listening" || (voice === "processing" && !getState().busy)) && !isPaused()) return finishListening();
     if (isPaused()) { togglePause(); setPaused(false); return; }
     void listenAgain(nav);
   };
@@ -123,7 +123,16 @@ export default function VoiceListening() {
 
       <div className="no-scrollbar flex shrink-0 gap-[7px] overflow-x-auto px-4" style={{ marginTop: 11 }}>
         {showHint ? <SoundHint /> : <VoiceOffChip />}
-        {showHint ? null : pending?.slot === "station" ? (
+        {showHint ? null : pending?.slot === "station-confirm" ? (
+          <>
+            <InfoChip className="h-9 px-4 text-[13px] font-semibold text-purple" icon={<Check size={15} aria-hidden />} onClick={() => void handleTurn({ text: "Haan", via: "voice" })}>
+              Haan, {station(pending.code).city}
+            </InfoChip>
+            <InfoChip className="h-9 px-4 text-[13px] font-semibold text-ink" onClick={() => void handleTurn({ text: "Nahi", via: "voice" })}>
+              Nahi
+            </InfoChip>
+          </>
+        ) : pending?.slot === "station" ? (
           pending.options.map((code) => (
             <InfoChip key={code} className="h-9 px-3.5 text-[13px] font-semibold text-purple" icon={<TrainFront size={15} aria-hidden />} onClick={() => void handleTurn({ text: station(code).name, via: "voice", structured: { [pending.role]: code } })}>
               {station(code).name} ({code})
@@ -133,7 +142,7 @@ export default function VoiceListening() {
           <>
             {(chipsTrip.from || chipsTrip.to) && (
               <InfoChip className="h-[26px] px-2.5 text-[11.5px] font-medium text-ink" icon={<TrainFront size={14} strokeWidth={2} className="text-purple" aria-hidden />}>
-                {chipsTrip.from ? routeCode(chipsTrip.from) : "…"} → {chipsTrip.to ? routeCode(chipsTrip.to) : "…"}
+                {chipsTrip.from ? (live.corrected?.from !== undefined ? `${station(chipsTrip.from).city} (${chipsTrip.from})` : routeCode(chipsTrip.from)) : "…"} → {chipsTrip.to ? (live.corrected?.to !== undefined ? `${station(chipsTrip.to).city} (${chipsTrip.to})` : routeCode(chipsTrip.to)) : "…"}
               </InfoChip>
             )}
             {chipsTrip.date && (
@@ -188,6 +197,7 @@ function Transcript({ text, highlights, onToken }: { text: string; highlights: H
     parts.push(
       <button key={`h${k}`} type="button" onClick={() => onToken(h)} className={`${cls} inline cursor-pointer`} title="Tap to correct">
         {word}
+        {h.fix && <span className="ml-1 rounded-md bg-lav-100 px-1.5 text-[13px] font-semibold text-purple" data-fix>→ {h.fix}</span>}
       </button>,
     );
     i = h.end;

@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
       weekday: dateParts(today).weekdayLong,
       trip,
       pending: body?.pending ?? null,
-      history: (body?.history ?? []).slice(-6).map((h) => ({ role: h.role, text: String(h.text).slice(0, 300) })),
+      history: (body?.history ?? []).slice(-4).map((h) => ({ role: h.role, text: String(h.text).slice(0, 300) })),
     });
   } catch {
     return NextResponse.json({ error: "Understanding service unavailable" }, { status: 503 });
@@ -118,4 +118,9 @@ export async function POST(req: NextRequest) {
     spoken_reply: spoken,
     stations: stationRefs,
   });
+}
+
+/** Warm-up ping when the app loads (removes the cold start before the first real request). */
+export async function GET() {
+  return new NextResponse(null, { status: 204 });
 }

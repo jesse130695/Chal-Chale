@@ -2,12 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Armchair, Bell, CalendarDays, Check, CircleHelp, Gauge, Languages, RotateCcw, Ticket, TrainFront, Volume2, VolumeX } from "lucide-react";
+import { Armchair, Bell, House, CalendarDays, Check, CircleHelp, Gauge, Languages, RotateCcw, Ticket, TrainFront, Volume2, VolumeX } from "lucide-react";
 import { Sheet, SheetRow } from "@/components/ui/Sheet";
 import { bookingView, resetConversation, runSearch, saveSession, setSeat } from "@/lib/engine";
 import { longDate, rupees, seatLabel, todayIST } from "@/lib/format";
 import { setState, useApp, getState } from "@/lib/store";
 import { speak, stopSpeaking, unlockAudio } from "@/lib/voice/player";
+import { goHome, requestStartOver, startOver } from "@/lib/voice/controller";
 import type { ClassCode, Traveller } from "@/lib/types";
 
 const close = () => setState({ sheet: null });
@@ -19,6 +20,7 @@ export function Sheets() {
     case "bell": return <BellSheet />;
     case "profile": return <ProfileSheet />;
     case "settings": return <SettingsSheet />;
+    case "startover": return <StartOverSheet />;
     case "menu": return <MenuSheet />;
     case "help": return <HelpSheet />;
     case "seat": return <SeatSheet />;
@@ -144,11 +146,26 @@ function TestSound() {
   );
 }
 
+/** "Start over" while a selected train is not booked yet: asked in the app, never with a browser popup. */
+function StartOverSheet() {
+  const router = useRouter();
+  return (
+    <Sheet title="Start a new search?" onClose={close}>
+      <p className="mb-4 text-[14px] leading-[21px] text-ink-2">Start a new search? Your current trip details will be cleared.</p>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" onClick={close} className="press min-h-11 rounded-2xl bg-lav-50 text-[14px] font-semibold text-ink">Cancel</button>
+        <button type="button" onClick={() => startOver((p) => router.push(p))} className="press min-h-11 rounded-2xl bg-purple text-[14px] font-semibold text-white">Start over</button>
+      </div>
+    </Sheet>
+  );
+}
+
 function MenuSheet() {
   const router = useRouter();
   return (
     <Sheet title="Menu" onClose={close}>
-      <SheetRow icon={<RotateCcw size={18} aria-hidden />} title="Reset conversation" subtitle="Clears this trip and chat. Demo bookings stay in Bookings." onClick={() => { resetConversation(); close(); router.push("/assistant"); }} />
+      <SheetRow icon={<House size={18} aria-hidden />} title="Home" subtitle="Back to the voice assistant. Your conversation stays." onClick={() => goHome((p) => router.push(p))} />
+      <SheetRow icon={<RotateCcw size={18} aria-hidden />} title="Start over" subtitle="Clears this trip and chat. Demo bookings stay in Bookings." onClick={() => requestStartOver((p) => router.push(p))} />
       <SheetRow icon={<CircleHelp size={18} aria-hidden />} title="Help" subtitle="How this prototype works" onClick={() => setState({ sheet: "help" })} />
     </Sheet>
   );

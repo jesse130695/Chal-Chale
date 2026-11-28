@@ -35,6 +35,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     window.addEventListener("click", firstTap, true);
     window.addEventListener("touchend", firstTap, true);
     preloadFirstLine();
+    // every screen is loaded ahead, so moving between screens is instant and works even if the connection drops
+    for (const r of ["/assistant", "/assistant/listening", "/assistant/recovery", "/chat", "/booking/summary", "/booking/confirmed", "/bookings", "/discover"]) {
+      try { router.prefetch(r); } catch { /* ignore */ }
+    }
+    // warm the API functions so the first search has no cold start
+    for (const r of ["/api/understand", "/api/trains"]) void fetch(r, { method: "GET", cache: "no-store" }).catch(() => undefined);
     const onHide = () => document.visibilityState === "hidden" && stopSpeaking("navigate");
     document.addEventListener("visibilitychange", onHide);
     return () => {

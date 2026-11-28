@@ -1,3 +1,4 @@
+import { STATION_VARIANTS } from "./station-variants";
 import type { Station, Train, Traveller } from "./types";
 
 // SAMPLE DATA. Times, fares and seat statuses are illustrative, follow the reference screens and are
@@ -20,7 +21,7 @@ export const STATIONS: Station[] = [
   { code: "PRYJ", name: "Prayagraj Jn", city: "Prayagraj", hi: "प्रयागराज", aliases: ["prayagraj", "allahabad", "pryj", "प्रयागराज", "इलाहाबाद"] },
   { code: "JP", name: "Jaipur Jn", city: "Jaipur", hi: "जयपुर", aliases: ["jaipur", "pink city", "जयपुर"] },
   { code: "PNBE", name: "Patna Jn", city: "Patna", hi: "पटना", aliases: ["patna", "pnbe", "पटना"] },
-  { code: "HWH", name: "Howrah Jn", city: "Kolkata", hi: "कोलकाता", aliases: ["kolkata", "calcutta", "howrah", "hwh", "sealdah", "कोलकाता", "हावड़ा", "कलकत्ता"] },
+  { code: "HWH", name: "Howrah Jn", city: "Kolkata", hi: "कोलकाता", aliases: ["kolkata", "calcutta", "howrah", "hwh", "कोलकाता", "हावड़ा", "कलकत्ता"] },
   { code: "BPL", name: "Bhopal Jn", city: "Bhopal", hi: "भोपाल", aliases: ["bhopal", "bpl", "भोपाल"] },
   { code: "ADI", name: "Ahmedabad Jn", city: "Ahmedabad", hi: "अहमदाबाद", aliases: ["ahmedabad", "amdavad", "adi", "अहमदाबाद"] },
   { code: "SC", name: "Secunderabad Jn", city: "Hyderabad", hi: "हैदराबाद", aliases: ["hyderabad", "secunderabad", "hyd", "हैदराबाद", "सिकंदराबाद"] },
@@ -57,8 +58,16 @@ export const STATIONS: Station[] = [
   { code: "BE", name: "Bareilly", city: "Bareilly", hi: "बरेली", aliases: ["bareilly", "बरेली"] },
   { code: "MTC", name: "Meerut City", city: "Meerut", hi: "मेरठ", aliases: ["meerut", "mtc", "मेरठ"] },
   { code: "MB", name: "Moradabad", city: "Moradabad", hi: "मुरादाबाद", aliases: ["moradabad", "मुरादाबाद"] },
+  { code: "GAYA", name: "Gaya Jn", city: "Gaya", hi: "गया", aliases: ["gaya", "गया"] },
+  { code: "SDAH", name: "Sealdah", city: "Kolkata", hi: "सियालदह", aliases: ["sealdah", "sdah", "सियालदह"] },
   { code: "GZB", name: "Ghaziabad", city: "Ghaziabad", hi: "गाज़ियाबाद", aliases: ["ghaziabad", "gzb", "गाज़ियाबाद", "गाजियाबाद"] },
 ];
+
+// spoken variants, old names and common mishearings (lib/station-variants.ts)
+for (const st of STATIONS) {
+  for (const v of STATION_VARIANTS[st.code] ?? []) if (!st.aliases.includes(v)) st.aliases.push(v);
+}
+
 
 // Stations learnt at run time (Rail Core results and station search); never throws for an unknown code.
 const EXTRA = new Map<string, Station>();

@@ -18,7 +18,7 @@ type Rec = {
 };
 type SpeechResultEvent = {
   resultIndex: number;
-  results: ArrayLike<{ isFinal: boolean; 0: { transcript: string; confidence: number }; length: number }>;
+  results: ArrayLike<{ isFinal: boolean; length: number; [k: number]: { transcript: string; confidence: number } }>;
 };
 
 /** End-of-speech detection in the app (iOS WebKit keeps the session open on silence and never ends it). */
@@ -27,8 +27,10 @@ export const ENDPOINT = { quietMs: 1200, quietCompleteMs: 800, noSpeechMs: 8000,
 export interface RecognizerHandlers {
   /** true when the words so far already hold everything needed (from, to and date): submit after a shorter pause */
   isComplete?: (text: string) => boolean;
+  /** words stopped for 0.4 s (true) or started again (false): the screen shows "processing" at once */
+  onQuiet?: (quiet: boolean) => void;
   onInterim: (finalText: string, interim: string) => void;
-  onFinal: (finalText: string, confidence: number | null) => void; // called once when listening ends
+  onFinal: (finalText: string, confidence: number | null, alternatives?: string[]) => void; // called once when listening ends
   onError: (kind: "denied" | "no-speech" | "network" | "unsupported" | "aborted" | "other") => void;
   onLevel: (level: number) => void;
 }
@@ -46,15 +48,20 @@ let raf = 0;
 let finalText = "";
 let interimText = "";
 let confidences: number[] = [];
+let altTexts: string[] = []; // up to 5 whole-utterance alternatives (maxAlternatives = 5), best first
 let handlers: RecognizerHandlers | null = null;
 let ended = false;
 let paused = false;
 let quietTimer: ReturnType<typeof setTimeout> | null = null;
+let softTimer: ReturnType<typeof setTimeout> | null = null;
+let softQuiet = false;
 let noSpeechTimer: ReturnType<typeof setTimeout> | null = null;
 let maxTimer: ReturnType<typeof setTimeout> | null = null; // hard cap once words have started
 let generation = 0; // callbacks from an older session are ignored
 
 function clearTimers() {
+  if (softTimer) clearTimeout(softTimer);
+  softTimer = null;
   if (quietTimer) clearTimeout(quietTimer);
   if (noSpeechTimer) clearTimeout(noSpeechTimer);
   if (maxTimer) clearTimeout(maxTimer);
@@ -72,6 +79,9 @@ function armEndpoint() {
   const wait = handlers?.isComplete?.(text) ? ENDPOINT.quietCompleteMs : ENDPOINT.quietMs;
   const gen = generation;
   const lastWordAt = Date.now();
+  if (softQuiet) { softQuiet = false; handlers?.onQuiet?.(false); }
+  if (softTimer) clearTimeout(softTimer);
+  softTimer = setTimeout(() => { if (gen === generation && !ended && !paused) { softQuiet = true; handlers?.onQuiet?.(true); } }, 400);
   if (!maxTimer) maxTimer = setTimeout(() => { if (gen === generation && !ended && !paused) { debugMark("speechEnd", Date.now()); finishNow(); } }, ENDPOINT.maxSpeechMs);
   quietTimer = setTimeout(() => {
     if (gen !== generation || ended || paused) return;
@@ -154,13 +164,15 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
   finalText = "";
   interimText = "";
   confidences = [];
+  altTexts = [];
+  softQuiet = false;
   ended = false;
   paused = false;
   rec = new Ctor();
   rec.lang = lang;
   rec.continuous = true;
   rec.interimResults = true;
-  rec.maxAlternatives = 1;
+  rec.maxAlternatives = 5; // checked against the station lexicon: a misheard place name is often right in alternative 2–5
   rec.onresult = (e) => {
     if (gen !== generation || ended) return;
     let interim = "";
@@ -173,6 +185,13 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
       } else interim += r[0].transcript;
     }
     interimText = interim.trim();
+    // whole-utterance alternatives: alternative k of every result in this session (falling back to the first)
+    try {
+      const n = Math.max(...Array.from({ length: e.results.length }, (_, i) => e.results[i].length));
+      altTexts = Array.from({ length: Math.min(5, n) }, (_, k) =>
+        Array.from({ length: e.results.length }, (_, i) => (e.results[i][k] ?? e.results[i][0]).transcript).join(" ").replace(/\s+/g, " ").trim(),
+      ).filter((t, i, all) => t && all.indexOf(t) === i);
+    } catch { altTexts = []; }
     h.onInterim(finalText, interimText);
     armEndpoint();
   };
@@ -214,7 +233,7 @@ function finish() {
   const conf = confidences.length ? confidences.reduce((a, b) => a + b, 0) / confidences.length : null;
   const h = handlers;
   stopAll(false);
-  h?.onFinal(text, conf);
+  h?.onFinal(text, conf, altTexts.length > 1 ? altTexts : undefined);
 }
 
 /** Pause: stop the recogniser but keep the transcript. */

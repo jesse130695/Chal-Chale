@@ -93,6 +93,8 @@ export interface Fare {
 }
 
 export type MessageKind =
+  | "no-data"
+  | "station-confirm"
   | "text"
   | "results"
   | "food"

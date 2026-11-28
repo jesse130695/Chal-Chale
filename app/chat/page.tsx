@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, CalendarDays, EllipsisVertical, Mic, Plus, RefreshCw, Route, Sofa, TrainFront, UtensilsCrossed } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, CalendarDays, Check, EllipsisVertical, Mic, Plus, RefreshCw, Route, Sofa, TrainFront, UtensilsCrossed } from "lucide-react";
 import { HeaderA, BackCircle, CircleButton } from "@/components/ui/Header";
 import { BottomNav } from "@/components/ui/BottomNav";
 import { InfoChip, LoadingDots } from "@/components/ui/bits";
@@ -15,6 +15,7 @@ import { station } from "@/lib/sample-data";
 import { getState, setState, useApp } from "@/lib/store";
 import { classOf, routeName, type TrainResult } from "@/lib/trains";
 import { VoiceOffChip } from "@/components/app/SoundBits";
+import { StartOverButton } from "@/components/app/StartOver";
 import { stopSpeaking } from "@/lib/voice/player";
 import { tapMic } from "@/lib/voice/controller";
 import type { ChatMessage, ClassCode } from "@/lib/types";
@@ -64,7 +65,7 @@ export default function SmartChat() {
 
   return (
     <main className="absolute inset-0 flex flex-col overflow-hidden bg-page">
-      <HeaderA title="Smart Chat">
+      <HeaderA title="Smart Chat" menu={false}>
         <div className="flex h-[48px] items-center gap-1 pl-4 pr-4">
           <BackCircle icon={<ArrowLeft size={22} strokeWidth={2} aria-hidden />} onClick={() => router.push("/assistant")} />
           <div className="ml-1 min-w-0 flex-1">
@@ -346,6 +347,53 @@ function Message({ m, isLatestResults, showDateChips, results, selected, showMor
                 {alt.kind === "date" ? `Try ${shortDate(alt.date)}` : `Try ${alt.classCode}`}
               </button>
             )}
+            <div><StartOverButton className="mt-2" /></div>
+          </AssistantBubble>
+        </AssistantRow>
+      );
+    }
+    case "station-confirm": {
+      const code = d.code as string;
+      const pending = getState().pending;
+      const open = pending?.slot === "station-confirm" && pending.code === code;
+      return (
+        <AssistantRow>
+          <AssistantBubble time={m.at}>
+            <p>{m.text}</p>
+            {open && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                <InfoChip className="h-11 px-4 text-[14px] font-semibold text-purple" icon={<Check size={15} aria-hidden />} onClick={() => void handleTurn({ text: "Haan", via: getState().mode })}>
+                  Haan, {station(code).city}
+                </InfoChip>
+                <InfoChip className="h-11 px-4 text-[14px] font-semibold text-ink" onClick={() => void handleTurn({ text: "Nahi", via: getState().mode })}>
+                  Nahi
+                </InfoChip>
+              </div>
+            )}
+          </AssistantBubble>
+        </AssistantRow>
+      );
+    }
+    case "no-data": {
+      const routes = (d.routes as { from: string; to: string; label: string }[]) ?? [];
+      return (
+        <AssistantRow>
+          <AssistantBubble time={m.at}>
+            <p>{m.text}</p>
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              {routes.map((r) => (
+                <button
+                  key={r.label}
+                  type="button"
+                  onClick={() => void handleTurn({ text: r.label.replace(" → ", " to "), via: "chat", structured: { from: r.from, to: r.to, date: getState().trip.date } })}
+                  className="press inline-flex min-h-11 items-center gap-1.5 rounded-full bg-lav-50 px-3.5 text-[13.5px] font-semibold text-purple"
+                >
+                  <TrainFront size={15} aria-hidden />
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <div><StartOverButton className="mt-2" /></div>
           </AssistantBubble>
         </AssistantRow>
       );

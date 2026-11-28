@@ -1,6 +1,6 @@
 "use client";
 
-import { addMessage, handleTurn, lineReady, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
+import { addMessage, handleTurn, hasUnfinishedBooking, isOffline, lineReady, resetConversation, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
 import { logEvent } from "../events";
 import { debugNote, debugSet } from "../debug";
 import { showSoundHintOnce } from "../sound-help";
@@ -83,6 +83,24 @@ function isEcho(text: string): boolean {
   });
 }
 
+/** Of the recognizer's alternatives, the one the station lexicon understands best (a misheard place name is
+ *  often right in alternative 2–5). Ties keep the recognizer's first choice. */
+function bestAlternative(text: string, alternatives?: string[]): string {
+  if (!alternatives?.length) return text;
+  const score = (t: string) => {
+    const p = parseLocal(t, today());
+    return (p.from ? 2 : 0) + (p.to ? 2 : 0) + (p.date ? 1 : 0) - (p.unknownPlace ? 1 : 0) - (p.confirmStation ? 0.5 : 0) - (p.stationOptions ? 0.5 : 0);
+  };
+  let best = text;
+  let bestScore = score(text);
+  for (const a of alternatives) {
+    const sc = score(a);
+    if (sc > bestScore) { best = a; bestScore = sc; }
+  }
+  if (best !== text) debugNote(`used recognizer alternative: "${best}"`);
+  return best;
+}
+
 /** Route and date already complete: the end-of-speech pause can be shorter. */
 function completeTrip(text: string): boolean {
   return completeKey(text) !== null;
@@ -106,6 +124,8 @@ function beginListening(nav: Nav, lang: "hi-IN" | "en-IN" = recLang(), retried =
   debugSet("recognizer", lang);
   const ok = startListening(lang, {
     isComplete: completeTrip,
+    // 0.4 s without new words: show "processing" now; new words switch back to listening
+    onQuiet: (quiet) => { if (getState().voice === "listening" || getState().voice === "processing") setState({ voice: quiet ? "processing" : "listening" }); },
     onInterim: (finalText, interim) => {
       setState({ transcript: finalText, interim });
       // results can be ready by the time the pause ends. Only once the route and date have held for two updates
@@ -116,7 +136,8 @@ function beginListening(nav: Nav, lang: "hi-IN" | "en-IN" = recLang(), retried =
       lastCompleteKey = key;
     },
     onLevel: (level) => setState({ micLevel: level }),
-    onFinal: (text, confidence) => {
+    onFinal: (heardText, confidence, alternatives) => {
+      const text = bestAlternative(heardText, alternatives);
       setState({ transcript: text, interim: "", micLevel: 0, listenNote: null });
       if (isEcho(text)) {
         // the app's own voice came back through the microphone: never used as the traveller's words
@@ -144,7 +165,8 @@ function beginListening(nav: Nav, lang: "hi-IN" | "en-IN" = recLang(), retried =
         const captured = `${getState().transcript} ${getState().interim}`.trim();
         setState({ recovery: { reason: "network", captured, confidence: null, at: new Date().toISOString() }, voice: "error" });
         nav("/assistant/recovery");
-        void say("network_error", {}, { via: "voice", lang: replyLangFor(detectLang(captured || "a")), message: false });
+        // "Network dheema hai" only when the device is really offline; otherwise the speech service just missed it
+        void say(isOffline() ? "network_error" : "not_understood", {}, { via: "voice", lang: replyLangFor(detectLang(captured || "a")), message: false });
       }
       // no-speech: onend follows and delivers an empty transcript → recovery screen
     },
@@ -241,4 +263,40 @@ export async function listenHere(nav: Nav) {
 export function stopHere() {
   cancelListening();
   setState({ voice: "idle", micLevel: 0 });
+}
+
+/** Home: Voice Idle, keeping the current conversation (mic and speech stop). */
+export function goHome(nav: Nav) {
+  cancelListening();
+  stopSpeaking("navigate");
+  setState({ voice: "idle", micLevel: 0, sheet: null });
+  nav("/assistant");
+}
+
+/** Start over: asks first when a selected train is not booked yet (in-app sheet), then clears everything. */
+export function requestStartOver(nav: Nav) {
+  if (hasUnfinishedBooking()) {
+    setState({ sheet: "startover" });
+    return;
+  }
+  startOver(nav);
+}
+
+/** Clears the conversation, transcript, chips and selected train; stops mic and speech; fresh Voice Idle.
+ *  Saved demo bookings stay. The next mic tap behaves like a first use. */
+let startingOver = false;
+/** True for a moment while Start over navigates home (screens skip their own redirects). */
+export function isStartingOver() {
+  return startingOver;
+}
+
+export function startOver(nav: Nav) {
+  startingOver = true;
+  setTimeout(() => { startingOver = false; }, 1500);
+  cancelListening();
+  stopSpeaking("navigate");
+  lastCompleteKey = null;
+  resetConversation();
+  setState({ sheet: null, micLevel: 0, recovery: null });
+  nav("/assistant");
 }
