@@ -169,6 +169,7 @@ export function routeCode(code: string): string {
 }
 
 /** Longer form for the results route line: "Delhi (all)" or "Aligarh Jn (ALJN)". */
-export function routeName(code: string): string {
-  return CITY_HUBS[code] ? `${CITY_HUBS[code]} (all)` : `${station(code).name} (${code})`;
+export function routeName(code: string, source: string = "Rail Core"): string {
+  // the labelled sample data has one station per city, so "(all)" only for live whole-city results
+  return CITY_HUBS[code] && source === "Rail Core" ? `${CITY_HUBS[code]} (all)` : `${station(code).name} (${code})`;
 }

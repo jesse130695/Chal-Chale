@@ -219,7 +219,7 @@ function Message({ m, isLatestResults, showDateChips, results, selected, showMor
                 {post}
               </p>
               <InfoChip className="mt-3 h-[32px] w-full px-[14px] text-[11.6px] font-medium text-ink" icon={<Route size={16} strokeWidth={2} className="text-purple" aria-hidden />}>
-                {routeName(from)} → {routeName(to)}
+                {routeName(from, list?.[0]?.train.source ?? "Rail Core")} → {routeName(to, list?.[0]?.train.source ?? "Rail Core")}
               </InfoChip>
             </AssistantBubble>
           </AssistantRow>
