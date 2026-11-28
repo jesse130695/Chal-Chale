@@ -21,7 +21,13 @@ const init = (failSpeech: boolean, words: string) => `
     };
     speechSynthesis.cancel = function () {};
   }
-  var fakeGum = function () { var C = window.AudioContext || window.webkitAudioContext; var c = new C(); var o = c.createOscillator(); var g = c.createGain(); g.gain.value = 0; var d = c.createMediaStreamDestination(); o.connect(g); g.connect(d); o.start(); return Promise.resolve(d.stream); };
+  var fakeGum = function () { var C = window.AudioContext || window.webkitAudioContext; var c = new C(); var o = c.createOscillator(); var g = c.createGain(); g.gain.value = 0; var d = c.createMediaStreamDestination(); o.connect(g); g.connect(d); o.start();
+    // iPhone records the stream (no browser recognizer): a short burst of "speech" once the first line has played
+    if (SAID) { var t = c.currentTime; g.gain.setValueAtTime(0, t); g.gain.setValueAtTime(0.4, t + 2.6); g.gain.setValueAtTime(0, t + 3.8); }
+    return Promise.resolve(d.stream); };
+  var SAID = ${JSON.stringify(words)};
+  var realFetch = window.fetch;
+  window.fetch = function (u, o) { if (String(u).indexOf("/api/transcribe") >= 0) { var x = SAID; SAID = ""; return Promise.resolve(new Response(JSON.stringify({ text: x }), { headers: { "content-type": "application/json" } })); } return realFetch.apply(this, arguments); };
   try { Object.defineProperty(MediaDevices.prototype, "getUserMedia", { value: fakeGum, configurable: true, writable: true }); } catch (e) {}
   var WORDS = ${JSON.stringify(words)};
   function R() {} R.prototype.start = function () { var s = this; var w = WORDS ? WORDS.split(" ") : [], i = 0; if (!w.length) return; WORDS = ""; setTimeout(function () { s._iv = setInterval(function () { i++; var r = [{ transcript: w.slice(0, i).join(" "), confidence: 0 }]; r.isFinal = false; s.onresult && s.onresult({ resultIndex: 0, results: [r] }); if (i >= w.length) clearInterval(s._iv); }, 200); }, 2500); };

@@ -38,9 +38,12 @@ export interface RecognizerHandlers {
   onLevel: (level: number) => void;
 }
 
+const IS_IOS_EARLY = () => typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints ?? 0) > 1));
 export function recognitionSupported(): boolean {
   if (typeof window === "undefined") return false;
   const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+  // iPhone listens by recording the mic stream (cloud-rec.ts): it needs only getUserMedia and an audio context
+  if (IS_IOS_EARLY() && typeof navigator.mediaDevices?.getUserMedia === "function" && (window.AudioContext || (window as unknown as { webkitAudioContext?: unknown }).webkitAudioContext)) return true;
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
 }
 
@@ -235,8 +238,8 @@ function startLevel(h: RecognizerHandlers) {
 /** Start listening. `lang` is hi-IN (Hindi and Hinglish) or en-IN. */
 export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): boolean {
   const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
-  const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
-  if (!Ctor) {
+  const Ctor = (w.SpeechRecognition || w.webkitSpeechRecognition) as (new () => Rec) | undefined;
+  if (!Ctor && !(IS_IOS && stream)) {
     h.onError("unsupported");
     return false;
   }
@@ -280,7 +283,7 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
     unpark(true);
     const reuse = null as null | { r: Rec; primed?: boolean; openFinal: boolean; seen: number; openText: string };
     tapPending = false;
-    const r: Rec = reuse ? reuse.r : IS_IOS && stream ? (new CloudRec(stream) as unknown as Rec) : new Ctor();
+    const r: Rec = reuse ? reuse.r : IS_IOS && stream ? (new CloudRec(stream) as unknown as Rec) : new Ctor!();
     if (r instanceof CloudRec) {
       (r as CloudRec).onlevel = (l) => h.onLevel(paused ? 0 : l);
       (r as CloudRec).onspeech = (on) => { if (on) { clearTimers(); } else h.onQuiet?.(true); };

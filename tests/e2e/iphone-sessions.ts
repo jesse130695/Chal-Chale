@@ -1,28 +1,38 @@
 // iPhone listening path, real spoken clips, many sessions in a row. The microphone is a controlled stream: each clip
 // "is spoken" only when the app is listening (like a person who waits for the question). Clips are served by the
 // test itself (not part of the app). Usage: npx tsx tests/e2e/iphone-sessions.ts <base> [clipDir]
-import { chromium, devices } from "playwright";
+import { chromium, webkit, devices } from "playwright";
 import { readFileSync } from "fs";
 
 const base = process.argv[2] ?? "http://localhost:3002";
-const dir = process.argv[3] ?? "/tmp/aud";
+const dir = process.argv[3] && !process.argv[3].startsWith("--") ? process.argv[3] : "/tmp/aud";
 
 (async () => {
-  const b = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
-  const ctx = await b.newContext({ userAgent: devices["iPhone 13"].userAgent, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const engine = process.argv.find((a) => a.startsWith("--engine="))?.split("=")[1] ?? "chromium";
+  const b = engine === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
+  const ctx = await b.newContext(engine === "webkit" ? { ...devices["iPhone 13"], viewport: { width: 390, height: 844 } } : { userAgent: devices["iPhone 13"].userAgent, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   await ctx.route("**/__clip/*", (r) => r.fulfill({ body: readFileSync(`${dir}/${r.request().url().split("/").pop()}.raw`), contentType: "audio/wav" }));
-  await ctx.addInitScript(() => {
-    const w = window as unknown as Record<string, unknown>;
-    const ac = new AudioContext();
-    let dest = ac.createMediaStreamDestination();
-    w.__streams = 0;
-    navigator.mediaDevices.getUserMedia = async () => { await ac.resume(); dest = ac.createMediaStreamDestination(); (w.__streams as number)++; return dest.stream; };
-    w.__say = async (name: string) => {
-      const buf = await ac.decodeAudioData(await (await fetch(`/__clip/${name}`)).arrayBuffer());
-      const s = ac.createBufferSource(); s.buffer = buf; s.connect(dest); s.start();
-      return new Promise((r) => { s.onended = () => r(Date.now()); });
+  // plain-JS init script (functions passed from tsx carry helpers that do not exist in the page)
+  await ctx.addInitScript({ content: `
+    window.__name = function (f) { return f; };
+    var ac = null, dest = null;
+    function getAc() { if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)(); return ac; }
+    window.__streams = 0;
+    Object.defineProperty(MediaDevices.prototype, "getUserMedia", { configurable: true, writable: true, value: function () {
+      window.__gumLog = (window.__gumLog || []).concat(["called"]);
+      try { var c = getAc(); dest = c.createMediaStreamDestination(); window.__streams++; c.resume().catch(function () {}); window.__gumLog.push("ok"); return Promise.resolve(dest.stream); }
+      catch (e) { window.__gumLog.push("err " + e); return Promise.reject(e); }
+    } });
+    window.__say = function (name) {
+      var c = getAc();
+      return fetch("/__clip/" + name).then(function (r) { return r.arrayBuffer(); }).then(function (a) { return new Promise(function (ok, bad) { c.decodeAudioData(a, ok, bad); }); }).then(function (buf) {
+        var s = c.createBufferSource(); s.buffer = buf; s.connect(dest); s.start();
+        return new Promise(function (r) { s.onended = function () { r(Date.now()); }; });
+      });
     };
-  });
+  ` });
+
+
   const p = await ctx.newPage();
   const errors: string[] = [];
   p.on("pageerror", (e) => errors.push(String(e)));
@@ -30,7 +40,7 @@ const dir = process.argv[3] ?? "/tmp/aud";
   const notes = async () => (await p.evaluate("window.__ccNotes || []")) as string[];
   const waitListening = async (after: number) => p.waitForFunction((n) => ((window as unknown as { __ccNotes?: string[] }).__ccNotes || []).slice(n).some((x) => /iPhone mic: recording/.test(x)), after, { timeout: 15000 }).then(() => true).catch(() => false);
   const say = async (clip: string) => { const n = (await notes()).length; if (!(await waitListening(n - 3 < 0 ? 0 : n - 3))) return false; await p.waitForTimeout(400); await p.evaluate((c) => (window as unknown as { __say: (c: string) => Promise<number> }).__say(c), clip); return true; };
-  const tap = async () => p.locator('[aria-label="Start listening"], [aria-label="Tap mic to speak"], [aria-label="Speak"]').first().click({ timeout: 8000 }).catch(async (e) => { console.log(JSON.stringify({ stuckAt: p.url(), out, labels: await p.$$eval("button[aria-label]", (bs) => bs.map((x) => x.getAttribute("aria-label"))), last: (await notes()).slice(-12) }, null, 1)); throw e; });
+  const tap = async () => p.locator('[aria-label="Start listening"], [aria-label="Tap mic to speak"], [aria-label="Speak"]').first().click({ timeout: 8000 }).catch(async (e) => { console.log(JSON.stringify({ stuckAt: p.url(), gum: await p.evaluate("window.__gumLog"), out, labels: await p.$$eval("button[aria-label]", (bs) => bs.map((x) => x.getAttribute("aria-label"))), last: (await notes()).slice(-12) }, null, 1)); throw e; });
   const resultsFor = async (re: RegExp, since: number) => p.waitForFunction(([src, n]) => { const notes = ((window as unknown as { __ccNotes?: string[] }).__ccNotes || []).slice(n as number); return notes.some((x) => /train search|"understood"/.test(x)) && new RegExp(src as string).test(document.body.innerText); }, [re.source, since] as const, { timeout: 25000 }).then(() => true).catch(() => false);
 
   const out: Record<string, unknown> = {};

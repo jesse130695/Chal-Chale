@@ -6,7 +6,9 @@ const [base, mode] = process.argv.slice(2);
 const sentence = mode === "nodata" ? "kal Delhi se Gorakhpur jana hai" : "मुझे दिल्ली से अलीगढ़ जाना है कल के लिए ट्रेन बताओ";
 (async () => {
   const b = await webkit.launch();
-  const ctx = await b.newContext({ ...devices["iPhone 13"] });
+  // Android user agent: this test is about Rail Core fallbacks and drives the browser speech recognizer, which the
+  // iPhone path no longer uses (iPhone listening is covered by iphone-sessions.ts)
+  const ctx = await b.newContext({ ...devices["iPhone 13"], userAgent: devices["Pixel 7"].userAgent });
   await ctx.addInitScript({ content: `
     window.__t = {};
     var fakeGum = function () { var C = window.AudioContext || window.webkitAudioContext; var c = new C(); var d = c.createMediaStreamDestination(); return Promise.resolve(d.stream); };
