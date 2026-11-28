@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Chal Chale PRD v1.2 (prototype as built)</title>
+<html lang="en"><head><meta charset="utf-8"><title>Chal Chale PRD v1.2 (prototype-ready)</title>
 <style>
 @page { size: A4; margin: 15mm 14mm 15mm 14mm; }
 * { box-sizing: border-box; }
@@ -27,25 +27,13 @@ a { color: #5341CD; text-decoration: none; }
 .new { color: #5341CD; font-weight: 700; }
 </style></head><body>
 
-<h1>Chal Chale PRD v1.2 (prototype as built)</h1>
+<h1>Chal Chale PRD v1.2 (prototype-ready)</h1>
 <div class="meta">29 Nov 2026 · Contributor: Jesse Robert</div>
 <p class="lead">A guided, voice-first rail travel agent: say where you want to go, answer at most a question or two by voice, get explained train options, and confirm a demo booking, without ever speaking a payment detail. Live at <a href="https://chal-chale.vercel.app">chal-chale.vercel.app</a>.</p>
 
-<h2>What changed in v1.2</h2>
-<p><b>Contributor:</b> Jesse Robert · <b>Team:</b> NextLeap AI PM cohort (APM case study) · <b>Status:</b> Prototype built, tested and live · <b>Live link:</b> https://chal-chale.vercel.app · <b>Repository:</b> github.com/jesse130695/Chal-Chale</p>
-<p>v1.2 records the prototype as it was built and tested between 27 and 29 November 2026. Research, personas and the seven reference screens are unchanged from v1.1; everything about how the app listens, understands, finds trains and recovers is updated here and supersedes v1.1 where they differ.</p>
-<table>
-<tr><th style="width:17%">Area</th><th style="width:21%">v1.1 said</th><th style="width:38%">v1.2 (as built)</th><th>Why</th></tr>
-<tr><td>Listening on iPhone</td><td>Browser speech recognition on every device</td><td>iPhone records from the microphone opened in the first tap, detects the pause after speech, and sends each answer to Gemini for transcription. Android and desktop keep browser speech recognition</td><td>Safari lets its recognizer start only from a tap, so the automatic listen after a question heard nothing</td></tr>
-<tr><td>Asking for the date</td><td>Ask one question when a slot is missing</td><td>A date is never assumed. A route without a date always gets "Kaunsi date?" within about 1 second, and the app keeps listening for the answer with no tap</td><td>Dates were being carried over from earlier trips</td></tr>
-<tr><td>Station names</td><td>Station lexicon with aliases</td><td>About 293 stations and 1,400 spoken aliases, from Jesse Robert's master sheet plus the 50 busiest stations' spoken variants; every Indian city also in Hindi; phonetic matching; a confirm question ("Varanasi?") when unsure</td><td>"Delhi se Varanasi" was heard as Nashik or Vadodara</td></tr>
-<tr><td>Train data</td><td>Live or verified availability, else sample data</td><td>Rail Core first, with a budget of 90 of its 100 daily calls, a cache, and labelled sample trains when it is slow or used up; the app says plainly when the day's live searches are over</td><td>The Rail Core limit appeared as a fake "network slow" error</td></tr>
-<tr><td>Sessions</td><td>Not specified</td><td>Unlimited voice sessions a day; only live train searches are limited</td><td>Testers run many sessions in a row</td></tr>
-<tr><td>Navigation</td><td>Back button and bottom tabs</td><td>A Home button on every header; Start over in the menu and on recovery screens. Home stops speech, listening and any search at once</td><td>A stuck turn had no way out</td></tr>
-<tr><td>Speed</td><td>First reply within 2 seconds</td><td>"Processing" shown within 0.5 s of the end of speech; results median 2 s or less, 90th percentile 3 s or less (Android, desktop); iPhone adds about 1 to 2.5 s for transcription</td><td>Measured targets</td></tr>
-<tr><td>Voice output</td><td>Gemini text-to-speech for every line</td><td>Gemini voice (Sulafat) for fixed lines, generated once and cached; lines with live values use the device voice</td><td>Delay and free-tier cost</td></tr>
-<tr><td>Testing aids</td><td>None</td><td>Debug panel at <code>?debug=1</code>; sound reminders when audio is blocked</td><td>To diagnose real phones</td></tr>
-</table>
+<h2>Overview</h2>
+<p><b>Contributor:</b> Jesse Robert · <b>Team:</b> NextLeap AI PM cohort (APM case study) · <b>Status:</b> Prototype built and live · <b>Live link:</b> https://chal-chale.vercel.app · <b>Repository:</b> github.com/jesse130695/Chal-Chale</p>
+<p>This PRD covers the problem, the evidence, the target traveller, the user journey and the working prototype: how it listens on every phone, understands Indian station names, finds trains and recovers from errors, with the build plan and the checks it passed.</p>
 <p><b>Still open, none blocking:</b> the deliverable format and deadline from Ashwin Goyal, and tests on more real phones with recorded actions and time to confirmation.</p>
 
 <h2>Problem Definition</h2>
@@ -65,12 +53,12 @@ a { color: #5341CD; text-decoration: none; }
 <tr><td>1</td><td>Find it: travellers notice and understand the voice entry</td><td>Entry shown rate; entry noticed rate; understanding rate</td><td>First gate of the funnel. Interviewees knew the feature existed; the wider market may not (hypothesis)</td></tr>
 <tr><td>2</td><td>Try it: they are willing to start</td><td>Tap rate; microphone permission rate</td><td>Willingness to try is where trust first shows up</td></tr>
 <tr><td>3</td><td>Decide with confidence</td><td>Clarifying questions per session at 2 or fewer; explained-option pick rate (diagnostic)</td><td>The decision gap is the travel-agent bet and must be proven</td></tr>
-<tr><td>4</td><td>Trust it: the first booking succeeds with little effort</td><td>Traveller actions to ticket at 8 or fewer (first trip) and 4 or fewer (repeat trip); read-back accepted at 85% or higher; right first time at 98% or higher; <span class="new">no date or station taken without the traveller saying or confirming it</span></td><td>A wrong, unsafe or tiring first booking ends adoption</td></tr>
-<tr><td>5</td><td>Reuse it</td><td>Return rate; fall-back to manual at 25% or lower; voice share of bookings; <span class="new">voice sessions per visit (unlimited in the prototype)</span></td><td>Adoption means coming back, not trying once</td></tr>
-<tr><td>6</td><td>Safe, fast and affordable (non-functional)</td><td>Station-name accuracy at least 95% and all slots right at least 90% on the test set; grounding 100%; <span class="new">"processing" within 0.5 s of the end of speech; results median 2 s or less, 90th percentile 3 s or less (iPhone plus transcription)</span>; <span class="new">hands-free answer after every question on iPhone, Android and desktop</span>; zero payment details requested by voice; zero auto-confirms; cost per correct booking at or below ₹6</td><td>Accuracy and speed decide trust, the zero-tolerance items are safety, and cost decides whether voice is worth running</td></tr>
+<tr><td>4</td><td>Trust it: the first booking succeeds with little effort</td><td>Traveller actions to ticket at 8 or fewer (first trip) and 4 or fewer (repeat trip); read-back accepted at 85% or higher; right first time at 98% or higher; no date or station taken without the traveller saying or confirming it</td><td>A wrong, unsafe or tiring first booking ends adoption</td></tr>
+<tr><td>5</td><td>Reuse it</td><td>Return rate; fall-back to manual at 25% or lower; voice share of bookings; voice sessions per visit (unlimited in the prototype)</td><td>Adoption means coming back, not trying once</td></tr>
+<tr><td>6</td><td>Safe, fast and affordable (non-functional)</td><td>Station-name accuracy at least 95% and all slots right at least 90% on the test set; grounding 100%; "processing" within 0.5 s of the end of speech; results median 2 s or less, 90th percentile 3 s or less (iPhone plus transcription); hands-free answer after every question on iPhone, Android and desktop; zero payment details requested by voice; zero auto-confirms; cost per correct booking at or below ₹6</td><td>Accuracy and speed decide trust, the zero-tolerance items are safety, and cost decides whether voice is worth running</td></tr>
 </table>
 <p><b>North star:</b> voice bookings per week = (new + retained voice users) × bookings per active user, from the Milestone 1 KPI tree (find it, try it, trust it, reuse it). Clarifying questions per session, explained-option pick rate and traveller actions to ticket are diagnostics added in this PRD.</p>
-<p><b>Unit economics (assumptions to validate).</b> Cost per correct booking = cost per conversation ÷ (completion rate × correctness rate) + support and refund cost. Published Sarvam AI rates: speech-to-text ₹30 an hour, text-to-speech ₹15 to ₹30 per 10,000 characters, chat model ₹4 input and ₹16 output per million tokens. For one conversation I assume 90 seconds of user speech, about 1,200 characters spoken back and about 25,000 input tokens: roughly ₹2.7 to ₹4.5, with text-to-speech the biggest part, so the design shows options on screen instead of speaking them all. At 70% completion and 98% correctness that is about ₹3.9 to ₹6.5 per correct booking. Against the roughly ₹19 average IRCTC convenience fee, voice needs about 20% to 35% of its bookings to be incremental to break even. <span class="new">The prototype runs on free tiers (Gemini, Rail Core); iPhone transcription of each answer adds a model call per turn, which a production cost model must include.</span></p>
+<p><b>Unit economics (assumptions to validate).</b> Cost per correct booking = cost per conversation ÷ (completion rate × correctness rate) + support and refund cost. Published Sarvam AI rates: speech-to-text ₹30 an hour, text-to-speech ₹15 to ₹30 per 10,000 characters, chat model ₹4 input and ₹16 output per million tokens. For one conversation I assume 90 seconds of user speech, about 1,200 characters spoken back and about 25,000 input tokens: roughly ₹2.7 to ₹4.5, with text-to-speech the biggest part, so the design shows options on screen instead of speaking them all. At 70% completion and 98% correctness that is about ₹3.9 to ₹6.5 per correct booking. Against the roughly ₹19 average IRCTC convenience fee, voice needs about 20% to 35% of its bookings to be incremental to break even. The prototype runs on free tiers (Gemini, Rail Core); iPhone transcription of each answer adds a model call per turn, which a production cost model must include.</p>
 
 <h2>Non-Goals</h2>
 <ul>
@@ -117,7 +105,7 @@ a { color: #5341CD; text-decoration: none; }
 <tr><td>Average IRCTC convenience fee, Q1 FY27</td><td>about ₹19 a ticket</td><td>Kotak Neo</td></tr>
 <tr><td>UPI person-to-person collect requests</td><td>ended 1 Oct 2025 over fraud</td><td>Business Today</td></tr>
 </table>
-<p><b>External signals (adjacent research, not train-specific, no figures quoted).</b> The Milestone 2.5 slides draw on the Redion / Europ Assistance Holiday Barometer 2026 and Seyfi et al. (2025) for four themes: concern about AI handling payment or personal data, worry about mistakes or wrong bookings, wanting to compare options yourself, and the value of human help on complex trips. The India-column percentages could not be confirmed in public summaries, so this PRD does not quote them. Two more signals: an Indian study found perceived privacy risk lowers the intent to use voice AI while usefulness, ease and trust raise it, and a June 2026 Business Standard piece reports voice agents losing accuracy with noise, accents and poor networks. <span class="new">The build confirmed the second signal: browser speech recognition misheard Indian station names often enough that a station lexicon, phonetic matching and a confirm question were needed.</span></p>
+<p><b>External signals (adjacent research, not train-specific, no figures quoted).</b> The Milestone 2.5 slides draw on the Redion / Europ Assistance Holiday Barometer 2026 and Seyfi et al. (2025) for four themes: concern about AI handling payment or personal data, worry about mistakes or wrong bookings, wanting to compare options yourself, and the value of human help on complex trips. The India-column percentages could not be confirmed in public summaries, so this PRD does not quote them. Two more signals: an Indian study found perceived privacy risk lowers the intent to use voice AI while usefulness, ease and trust raise it, and a June 2026 Business Standard piece reports voice agents losing accuracy with noise, accents and poor networks. The build confirmed the second signal: browser speech recognition misheard Indian station names often enough that a station lexicon, phonetic matching and a confirm question were needed.</p>
 <h3>Insights from the competitive landscape</h3>
 <table>
 <tr><th style="width:14%">Player</th><th>What it offers today</th><th style="width:28%">Gap for Chal Chale</th></tr>
@@ -157,11 +145,11 @@ a { color: #5341CD; text-decoration: none; }
 <li>Ask once, remember: the traveller profile and past trips are reused ("same as last time").</li>
 <li>Say the trip, do not fill a form: one sentence fills route, date, class and passengers, shown live as chips.</li>
 <li>One decision per turn: one clarifying question at a time, skipping what was already said.</li>
-<li><span class="new">Never assume: a date or station is used only when the traveller said it in this trip or confirmed it. A new route starts a new trip.</span></li>
-<li><span class="new">Hands-free after the first tap: after every question the app listens again by itself, on every device.</span></li>
+<li>Never assume: a date or station is used only when the traveller said it in this trip or confirmed it. A new route starts a new trip.</li>
+<li>Hands-free after the first tap: after every question the app listens again by itself, on every device.</li>
 <li>Reasons, not just results: each train card says why it fits, from its own data.</li>
 <li>Sensible defaults: saved traveller pre-selected, quota General, add-ons shown as lines in the fare, not extra steps.</li>
-<li>The traveller always has the last word: review, correct, then confirm. <span class="new">Home and Start over are always one tap away.</span></li>
+<li>The traveller always has the last word: review, correct, then confirm. Home and Start over are always one tap away.</li>
 <li>One conversation across voice and chat: switching never restarts the trip.</li>
 <li>Never speak or type a payment detail. In a real product payment is approved with PIN or biometric in the host app; the prototype has no payment step.</li>
 </ol>
@@ -223,13 +211,13 @@ a { color: #5341CD; text-decoration: none; }
 <p>Every spoken line is also written in the chat. Train cards, the fare breakdown and seat details are shown, not read out.</p>
 
 <h2>Key features</h2>
-<p>Evidence: Strong = seen in the calls and the journey audit; Moderate = in one of them; External = adjacent research; Hypothesis = untested; <span class="new">Build = confirmed while building and testing the prototype</span>. Kano: Must-have, Performance, Delighter.</p>
+<p>Evidence: Strong = seen in the calls and the journey audit; Moderate = in one of them; External = adjacent research; Hypothesis = untested; Build = confirmed while building and testing the prototype. Kano: Must-have, Performance, Delighter.</p>
 <table>
 <tr><th style="width:32%">Feature and user benefit</th><th style="width:16%">Barrier it answers</th><th style="width:20%">Evidence</th><th style="width:13%">Kano class</th><th>Decision</th></tr>
 <tr><td>Guided recommendations with reasons: learn which train fits and why</td><td>Choice handed back, no advice</td><td>Hypothesis; External</td><td>Delighter if validated</td><td>V1 core, tested first</td></tr>
 <tr><td>One guided flow from request to booking</td><td>Voice stops after the first step</td><td>Strong; six-app comparison</td><td>Performance</td><td>V1</td></tr>
-<tr><td><span class="new">Hands-free answers after the first tap, on iPhone too</span></td><td>Voice stops after the first step</td><td>Build (iPhone testing)</td><td>Must-have</td><td>V1, built</td></tr>
-<tr><td><span class="new">Never assumes: asks the date, confirms unsure stations</span></td><td>Fear of mistakes</td><td>Build; External</td><td>Must-have</td><td>V1, built</td></tr>
+<tr><td>Hands-free answers after the first tap, on iPhone too</td><td>Voice stops after the first step</td><td>Build (iPhone testing)</td><td>Must-have</td><td>V1, built</td></tr>
+<tr><td>Never assumes: asks the date, confirms unsure stations</td><td>Fear of mistakes</td><td>Build; External</td><td>Must-have</td><td>V1, built</td></tr>
 <tr><td>Set up once, remember: saved travellers, "same as last time"</td><td>No memory; habit</td><td>Strong; six-app comparison</td><td>Performance</td><td>V1</td></tr>
 <tr><td>Smart defaults: saved travellers pre-selected, add-ons off and one line at review</td><td>Too many decisions</td><td>Journey comparison</td><td>Performance</td><td>V1</td></tr>
 <tr><td>Payment without speaking: PIN or biometric in the app</td><td>Payment comfort</td><td>Moderate; External</td><td>Must-have</td><td>V1 (no payment in prototype)</td></tr>
@@ -237,8 +225,8 @@ a { color: #5341CD; text-decoration: none; }
 <tr><td>Hindi, Hinglish and English with a station lexicon of about 293 stations and 1,400 aliases, phonetic matching</td><td>Language and station clarity</td><td>Moderate; Build</td><td>Must-have</td><td>V1, built</td></tr>
 <tr><td>Compare, edit and choose</td><td>Control</td><td>External</td><td>Must-have</td><td>V1</td></tr>
 <tr><td>Voice and screen together, typing always available</td><td>Habit</td><td>Moderate</td><td>Performance</td><td>V1</td></tr>
-<tr><td><span class="new">Home and Start over everywhere</span></td><td>Stuck turns</td><td>Build</td><td>Must-have</td><td>V1, built</td></tr>
-<tr><td><span class="new">Honest data labels and limits (live, cached, sample; daily limit notice)</span></td><td>Trust</td><td>Build</td><td>Must-have</td><td>V1, built</td></tr>
+<tr><td>Home and Start over everywhere</td><td>Stuck turns</td><td>Build</td><td>Must-have</td><td>V1, built</td></tr>
+<tr><td>Honest data labels and limits (live, cached, sample; daily limit notice)</td><td>Trust</td><td>Build</td><td>Must-have</td><td>V1, built</td></tr>
 <tr><td>Human or manual fallback that keeps context</td><td>Complex trips; trust</td><td>External</td><td>Must-have</td><td>V1</td></tr>
 <tr><td>Speak less, show more</td><td>Cost, speed, noise</td><td>Hypothesis (cost model)</td><td>Performance</td><td>V1</td></tr>
 <tr><td>Tatkal assist with prepared details</td><td>Speed</td><td>Moderate; needs separate validation</td><td>Performance</td><td>Later</td></tr>
@@ -275,7 +263,7 @@ a { color: #5341CD; text-decoration: none; }
 </table>
 <h3>2. Voice-first, not voice-only</h3>
 <p>Chal Chale replies by voice and on screen together. The traveller can speak or type at any point. Detail such as the train cards, fare breakdown and seat grid is shown, not read out. A mic tap, pause, done or Home stops speech at once and drops any lines still waiting.</p>
-<h3>3. Persona and tone rules (unchanged from v1.1)</h3>
+<h3>3. Persona and tone rules</h3>
 <p>A calm, capable travel companion with a soft, polite female voice; brief, warm, confident and honest. One sentence by default, 15 words or fewer; results and the summary may use two short sentences, 25 words at most. Reply in the traveller's language; the "अ / A" toggle overrides it. No filler openers and no exclamation marks. Booking-critical turns end with one clear yes or no question. Never speak payment details, OTPs, full names, ages or phone numbers. Never claim to be human: "Main Chal Chale ka AI assistant hoon."</p>
 <h3>4. Spoken lines</h3>
 <table>
@@ -296,7 +284,7 @@ a { color: #5341CD; text-decoration: none; }
 <tr><td>16</td><td>Device offline only</td><td>"Network dheema hai. Ek baar phir try karte hain."</td><td>"The connection is slow. Let's try again."</td></tr>
 <tr><td>18</td><td>"Are you a human?"</td><td>"Main Chal Chale ka AI assistant hoon."</td><td>"I'm Chal Chale's AI assistant."</td></tr>
 </table>
-<p class="note">Lines 5, 8, 10, 12 and 17 are as in v1.1. Every spoken line is 25 words or fewer and matches the screen exactly.</p>
+<p class="note">Every spoken line is 25 words or fewer and matches the screen exactly. Other lines: another train asked about ("{train} {time} par nikalti hai, {arrival} pahunchti hai, {fare} rupaye."), repeat trip ("Pichhli baar jaisa: {train}, {class}, {first_name}, {weekday} {date}. Confirm karun?"), second low-confidence turn ("Chaliye, type kar dijiye. Jo suna, woh likh diya hai."), no trains match ("{date} ko {class} nahi hai. {alt_date} chalega?") and payment asked ("Payment app mein PIN se hoti hai. Mujhe kuch batane ki zaroorat nahin.").</p>
 <h3>5. How it sounds</h3>
 <table>
 <tr><th style="width:20%">Setting</th><th>Value</th></tr>
@@ -310,18 +298,39 @@ a { color: #5341CD; text-decoration: none; }
 <p>"Processing" within 0.5 s of the end of speech. Results median 2 s or less and 90th percentile 3 s or less after the end of speech on Android and desktop; on iPhone add the transcription time. The date question within about 1 s of a route without a date.</p>
 
 <h2>UI/UX Design, Visual Identity &amp; Frontend Implementation Specification</h2>
-<p>Unchanged from v1.1: the seven reference images define the look (layout, colour, type, spacing, component shape and visible wording) and the PRD defines behaviour, scope and data integrity. The v1.1 audit log, design tokens, typography, components, screen-by-screen specification, fare model, fit rules and the approved wording changes (list D) all still apply; see PRD v1.1 for the full specification.</p>
-<h3>Additions in v1.2</h3>
+<p><b>Authority rule.</b> The seven reference images define how the app looks: layout, colour, type, spacing, component shape and visible wording. This PRD defines behaviour, scope and data integrity. Wording that would claim live data, Tatkal, a wrong date or a real ticket is replaced with honest text (for example "Sample Data • Demo" and "Demo Session").</p>
+<h3>Design objective</h3>
+<p>Premium, soft, futuristic and calm. One glossy iridescent orb, white rounded cards, deep-purple controls, near-white lavender surfaces, and one pink-lavender-blue gradient on the Welcome screen. It must feel like a personal travel assistant, not a railway website and not a generic chatbot. No placeholder boxes, broken images, alt text on screen or dead controls.</p>
+<h3>Design tokens</h3>
 <table>
-<tr><th style="width:22%">Element</th><th style="width:32%">Where</th><th>Specification</th></tr>
-<tr><td>Home button</td><td>Every header, Pattern A and Pattern B; first item of the three-dot menu</td><td>House icon in a 44 px white circle beside the menu; <code>data-home</code>; stops speech, listening and searches, then opens Voice Assistant idle</td></tr>
-<tr><td>Start over</td><td>Three-dot menu; a visible button on recovery, no-trains and no-data screens</td><td>A sheet: "Start a new search? Your current trip details will be cleared." with Start over and Cancel</td></tr>
-<tr><td>Station confirm</td><td>Screen 3 and the chat</td><td>"{station}?" with Haan and Nahi chips; a corrected name shows as a highlight ("→ Varanasi")</td></tr>
-<tr><td>No-data message</td><td>Chat</td><td>An honest message, demo routes as tap chips, Start over</td></tr>
-<tr><td>Rail Core limit notice</td><td>Chat, once a day</td><td>"Live train data (Rail Core) has used today's 100 searches. Until midnight IST you'll see labelled sample trains — voice and search keep working as usual."</td></tr>
-<tr><td>Source labels</td><td>Train cards and summary</td><td>Live (Rail Core), cached, or "Sample Data • Demo"</td></tr>
-<tr><td>Debug panel</td><td>Only with <code>?debug=1</code></td><td>A small pill clear of all controls; expanded, it docks at the bottom with timings and a microphone log</td></tr>
+<tr><th style="width:20%">Token</th><th style="width:16%">Hex</th><th>Where it appears</th></tr>
+<tr><td>--page</td><td>#FBF8FF</td><td>Base of screens 2 to 7</td></tr>
+<tr><td>--grad-pink / lavender / blue</td><td>#FED8E3 / #DFD7F6 / #DCEFFC</td><td>Screen 1 gradient, top to bottom</td></tr>
+<tr><td>--glow-blush</td><td>#FCECF6</td><td>Screen 2 top-left glow only</td></tr>
+<tr><td>--purple</td><td>#5341CD</td><td>Primary actions, mic, active tab, tagline, total, links</td></tr>
+<tr><td>--purple-face / --purple-soft</td><td>#5644D0 / #6C5CE7</td><td>Button faces; centre tab button, button gradient start</td></tr>
+<tr><td>--lav-100 / --lav-200 / --lav-50</td><td>#ECECFE / #E4DFFF / #F3F2FF</td><td>Pills and chips; user bubble and done button; time box, grid cells, info boxes</td></tr>
+<tr><td>--pink-100 / --pink-50</td><td>#FFD9E5 / #FFECF2</td><td>Date highlight, "Recommended" pill; demo notice and reason box</td></tr>
+<tr><td>--ink / --ink-2 / --muted</td><td>#191B27 / #494756 / #888793</td><td>Headings; supporting text; labels and timestamps</td></tr>
+<tr><td>--dark-card</td><td>#2E303C</td><td>Voice brief player, "Tap to speak" tooltip</td></tr>
 </table>
+<p><b>Typography.</b> Headings, brand and numbers: Plus Jakarta Sans (600 to 700). Body, labels and chat: Inter (400 to 500), loaded locally. At 390 px: brand 28 px caps; screen headline 26 px; header title 18 px; card titles 15 to 19 px; body 14 to 16 px; labels 11 to 13 px. Cards are rounded 20 to 28 px; chips and buttons fully rounded; shadows soft and purple-tinted.</p>
+<h3>Shared components</h3>
+<table>
+<tr><th style="width:20%">Component</th><th>Specification</th></tr>
+<tr><td>Header, Pattern A (screens 2 and 4)</td><td>Logo tile, "CHAL CHALE" label and the state title; Home, bell and profile on the right; a second row with back button, centre block and a right button (sliders on screen 2; "अ / A" and the three-dot menu on screen 4)</td></tr>
+<tr><td>Header, Pattern B (screens 3, 5, 7)</td><td>Back circle, logo, title ("Voice Listening", "Booking Summary", "Voice Error", never cut off), Home, three-dot menu, profile</td></tr>
+<tr><td>Home button</td><td>House icon in a 44 px white circle on every header, and first in the three-dot menu; stops speech, listening and searches, then opens Voice Assistant idle</td></tr>
+<tr><td>Start over</td><td>In the three-dot menu and as a button on recovery, no-trains and no-data screens; a sheet asks "Start a new search? Your current trip details will be cleared."</td></tr>
+<tr><td>Bottom navigation</td><td>Screens 2 and 4, Bookings and Discover: Assistant, Smart Chat, a raised 56 px centre button that starts listening, Bookings, Discover</td></tr>
+<tr><td>Microphone button</td><td>76 px #5341CD circle with a soft halo; 70 px on screen 7</td></tr>
+<tr><td>Orb</td><td>One glossy iridescent sphere with states: idle (calm, pastel, slow float), listening (vivid, pink ring, scale follows the mic level), processing (gentle pulse), responding (moves with speech)</td></tr>
+<tr><td>Station confirm</td><td>"{station}?" with Haan and Nahi chips on screen 3 and in the chat; a corrected name shows as a highlight ("→ Varanasi")</td></tr>
+<tr><td>Source labels</td><td>Live (Rail Core), cached, or "Sample Data • Demo" on train cards and the summary</td></tr>
+<tr><td>Notices</td><td>No-data message with demo routes as chips; the once-a-day Rail Core limit notice; sound hint, sound banner and "Voice off"</td></tr>
+<tr><td>Debug panel</td><td>Only with <code>?debug=1</code>: a small pill clear of all controls; expanded, it docks at the bottom with timings and a microphone log</td></tr>
+</table>
+<p><b>Dates and fares.</b> The weekday and year are computed from the date. One fare model (base + catering + surcharge, convenience fee waived) gives the same total on the card, the summary, the spoken brief and the confirmation. Times are 24-hour on train cards and 12-hour on the summary, as in the reference screens. Nothing is clipped; chip rows scroll.</p>
 
 <h2>Prototype build spec</h2>
 <p>The prototype is a working web app, built to the seven reference screens, in which a traveller speaks or types a trip, answers any question by voice, picks a train and confirms a demo booking that is saved and shown under Bookings. It books no real ticket and takes no payment.</p>
@@ -367,7 +376,7 @@ a { color: #5341CD; text-decoration: none; }
 <table>
 <tr><th style="width:18%">Route</th><th>Job</th></tr>
 <tr><td>/api/understand</td><td>Takes the transcript, trip details, pending question and history; returns updated details, what is missing, the next question, a confidence score, the on-screen reply and spoken_reply (25 words at most). Never invents trains, fares or times</td></tr>
-<tr><td>/api/transcribe <span class="new">(new)</span></td><td>Takes a short 16 kHz WAV from iPhone; returns the words (Hindi in Devanagari, English in Latin). Stores nothing; refuses clips over about 1.5 MB</td></tr>
+<tr><td>/api/transcribe</td><td>Takes a short 16 kHz WAV from iPhone; returns the words (Hindi in Devanagari, English in Latin). Stores nothing; refuses clips over about 1.5 MB</td></tr>
 <tr><td>/api/speak</td><td>Takes text, language and an optional phrase id; returns audio/wav; caches fixed lines; rejects text over 300 characters</td></tr>
 <tr><td>/api/trains</td><td>Takes the trip details; returns matching trains with a source tag, the fare calculation and any no-data or limit flag</td></tr>
 <tr><td>/api/session</td><td>Saves and loads the shared conversation and trip details</td></tr>
@@ -418,14 +427,31 @@ a { color: #5341CD; text-decoration: none; }
 <h2>Launch Readiness</h2>
 <table>
 <tr><th style="width:17%">Phase</th><th>Milestone</th><th style="width:20%">Timing</th></tr>
-<tr><td>Case study</td><td>Lock the PRD (v1.1)</td><td>Done, 27 Nov 2026</td></tr>
+<tr><td>Case study</td><td>Lock the PRD</td><td>Done, 27 Nov 2026</td></tr>
 <tr><td>Case study</td><td>Build the prototype, deploy it and pass the final check</td><td>Done, 28 Nov 2026</td></tr>
-<tr><td>Case study</td><td>Record the as-built PRD (this v1.2)</td><td>Done, 29 Nov 2026</td></tr>
 <tr><td>Case study</td><td>Test with 3 to 5 people (5 to 8 if possible) on real phones, including occasional travellers</td><td>Next</td></tr>
 <tr><td>Case study</td><td>Share with Ashwin Goyal for the walkthrough (format and deadline to confirm with him)</td><td>Next</td></tr>
-<tr><td>If built (assumed)</td><td>Design, development, QA, dogfooding and a staged rollout with a holdout, as in v1.1</td><td>Weeks 1 to 8</td></tr>
+<tr><td>If built (assumed)</td><td>Design complete: flows, Hinglish scripts, accessibility</td><td>Weeks 1 to 2</td></tr>
+<tr><td>If built (assumed)</td><td>Development complete: entry, agent, recommendations, confirmation, payment handoff, analytics</td><td>Weeks 3 to 6</td></tr>
+<tr><td>If built (assumed)</td><td>QA: accents, noise, corrections, errors, payment failures, latency</td><td>Week 6</td></tr>
+<tr><td>If built (assumed)</td><td>Dogfooding with internal Hinglish speakers</td><td>Week 7</td></tr>
+<tr><td>If built (assumed)</td><td>Staged rollout to eligible users with a holdout</td><td>Week 8 onward</td></tr>
 </table>
-<p>The launch checklist (product, design and research, engineering, speech and ML, payments and risk, privacy and legal, data, QA, support, partners, localisation) is unchanged from v1.1. Two items are now partly answered by the build: audio is never stored (Privacy), and accents, noise, wrong-station and timeout cases are covered by automated tests (QA).</p>
+<h3>Launch checklist</h3>
+<table>
+<tr><th style="width:22%">Stakeholder</th><th>Question to answer before launch</th></tr>
+<tr><td>Product</td><td>Are scope, metrics, launch criteria and stop rules agreed?</td></tr>
+<tr><td>Design and UX research</td><td>Are accessibility, Hinglish copy and the occasional-traveller interviews done?</td></tr>
+<tr><td>Mobile and backend engineering</td><td>Are entry, recording, the state machine and payment handoff built, and are the IRCTC or host APIs for availability, fares, saved travellers and a reusable IRCTC session confirmed?</td></tr>
+<tr><td>Speech and ML</td><td>Has the quality gate passed (station accuracy, grounding, latency) on iPhone and Android?</td></tr>
+<tr><td>Payments and risk</td><td>Is authorisation in-app only, with no payment detail passing through the voice layers?</td></tr>
+<tr><td>Privacy and Legal</td><td>Are audio retention (none), consent copy, DPDP alignment and transcript redaction approved?</td></tr>
+<tr><td>Data and analytics</td><td>Are events, baselines, sample size and minimum detectable effect set?</td></tr>
+<tr><td>QA</td><td>Are accents, noise, wrong-station, payment-failure and timeout cases covered?</td></tr>
+<tr><td>Support and operations</td><td>Are playbooks ready for wrong bookings, payment failures and voice complaints, and is human fallback staffed?</td></tr>
+<tr><td>Partners (IRCTC, host app)</td><td>Are API terms, rate limits and an outage plan agreed?</td></tr>
+<tr><td>Localisation</td><td>Are Hindi and Hinglish scripts reviewed?</td></tr>
+</table>
 
 <h2>Experimentation plan</h2>
 <ul>
@@ -453,8 +479,8 @@ a { color: #5341CD; text-decoration: none; }
 <tr><td>Milestone 2.5 review</td><td>The segment is provisional; the 5 to 6 calls are directional and never turned into percentages</td></tr>
 <tr><td>PRD v0.2 review</td><td>ICE scoring dropped in favour of evidence strength, Kano class and a list of riskiest assumptions</td></tr>
 <tr><td>PRD final</td><td>A guided travel agent (voice-first), not speech-to-search; payment never spoken; Tatkal parked</td></tr>
-<tr><td>v1.0 and v1.1</td><td>User journey with an effort target; seven reference screens set the look; demo booking with no payment step; Gemini, Supabase, Vercel</td></tr>
-<tr><td>v1.2 build</td><td>iPhone listens by recording and Gemini transcription instead of Safari's recognizer; a date is always asked; unsure stations are confirmed; Rail Core is budgeted with honest sample fallbacks; voice sessions are unlimited; Home and Start over everywhere; Gemini voice for cached fixed lines only</td></tr>
+<tr><td>UI and build</td><td>The seven reference screens set the look; the prototype is a demo booking with no payment step, stored in Supabase, with Gemini for understanding, deployed on Vercel</td></tr>
+<tr><td>Prototype testing</td><td>iPhone listens by recording and Gemini transcription instead of Safari's recognizer; a date is always asked; unsure stations are confirmed; Rail Core is budgeted with honest sample fallbacks; voice sessions are unlimited; Home and Start over everywhere; Gemini voice for cached fixed lines only</td></tr>
 </table>
 <h3>Trade-offs made</h3>
 <ul>
@@ -463,7 +489,11 @@ a { color: #5341CD; text-decoration: none; }
 <li>iPhone transcription after the pause costs 1 to 2.5 s per answer and shows no live words, but it is the only way a web app can listen after a question on iPhone.</li>
 <li>Labelled sample data keeps the demo working after Rail Core's 100 daily searches, but it shows nothing about live availability.</li>
 <li>Gemini voice only for fixed lines keeps replies fast and free, but lines with live values sound like the device voice.</li>
-<li>Parking Tatkal, Hindi, Hinglish and English only, advisor-lite options and not keeping audio: as in v1.1.</li>
+<li>Parking Tatkal gives up the frequent booker's favourite use case, to avoid competing where the manual flow wins.</li>
+<li>Advisor-lite options instead of full trip planning keep V1 testable but limit the travel-agent ambition.</li>
+<li>Hindi, Hinglish and English only trades reach for accuracy.</li>
+<li>Not keeping audio protects privacy but limits quality debugging.</li>
+<li>Speak less, show more saves cost and time but makes the product less purely voice.</li>
 </ul>
 <h3>Open questions (none blocks the prototype)</h3>
 <ul>
@@ -477,11 +507,11 @@ a { color: #5341CD; text-decoration: none; }
 </ul>
 
 <h2>Sources</h2>
-<p class="note">Carried over from v1.1; not re-opened for this version.</p>
+
 <ul class="note">
 <li>PIB, online share of reserved tickets · India.com, IRCTC chatbot ticket count · Free Press Journal, tickets booked online in FY26 · India.com, third-party platforms about 28% · Kotak Neo, average fee per ticket · BW Disrupt, voice UPI payment in AskDISHA · Business Today, UPI person-to-person collect requests ended · Sarvam AI pricing · Business Standard, voice agents and accents, noise · Indian voice AI adoption study (privacy, usefulness, trust) · Redion Holiday Barometer 2026</li>
 <li>Six train-app journeys (ixigo, ConfirmTkt, Goibibo, RailOne, MakeMyTrip, Paytm): supplied by Jesse Robert, not independently checked.</li>
-<li>Gemini API speech generation documentation, ai.google.dev/gemini-api/docs/speech-generation (as cited in v1.1).</li>
+<li>Gemini API speech generation documentation, ai.google.dev/gemini-api/docs/speech-generation.</li>
 <li>Build facts (routes, limits, timings, test results): the Chal-Chale repository and its test runs, 27 to 29 November 2026.</li>
 </ul>
 </body></html>
