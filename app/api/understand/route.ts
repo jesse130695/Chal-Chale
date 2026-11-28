@@ -55,7 +55,9 @@ export async function POST(req: NextRequest) {
   if (d) slots.date = d;
   const cls = local.classCode ?? (CLASSES.includes(model.class_code as ClassCode) ? (model.class_code as ClassCode) : undefined);
   if (cls) slots.classCode = cls;
-  const pax = local.passengers ?? (model.passengers && model.passengers > 0 && model.passengers <= 6 ? model.passengers : undefined);
+  // a passenger count only when the traveller said one (the model tends to default it to 1)
+  const saidCount = /\b(\d|ek|do|teen|char|chaar|paanch|one|two|three|four|five)\s*(log|people|persons|passengers|travellers|travelers|adults|tickets?|seats?)\b|लोग/i.test(transcript);
+  const pax = local.passengers ?? (saidCount && model.passengers && model.passengers > 0 && model.passengers <= 6 ? model.passengers : undefined);
   if (pax) slots.passengers = pax;
   const timing = local.timing ?? (TIMINGS.includes(model.timing as (typeof TIMINGS)[number]) ? (model.timing as Trip["timing"]) : undefined);
   if (timing) slots.timing = timing;

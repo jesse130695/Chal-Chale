@@ -113,7 +113,29 @@ Traveller said: ${JSON.stringify(input.transcript)}`;
 
 /** Gemini text-to-speech: returns WAV bytes (24 kHz mono, the API default). */
 export async function synthesize(text: string): Promise<ArrayBuffer> {
-  const res = await fetch(`${API}/interactions`, {
+  let res = await ttsRequest(text);
+  if (res.status === 429 || res.status >= 500) {
+    console.warn(`tts upstream ${res.status}, retrying once`);
+    await new Promise((r) => setTimeout(r, 600));
+    res = await ttsRequest(text);
+  }
+  if (!res.ok) {
+    console.warn(`tts upstream ${res.status}`);
+    throw new Error(`tts ${res.status}`);
+  }
+  const data = (await res.json()) as { steps?: { type?: string; content?: { type?: string; data?: string }[] }[] };
+  const audio = (data.steps ?? [])
+    .filter((s) => s.type === "model_output")
+    .flatMap((s) => s.content ?? [])
+    .filter((c) => c.type === "audio" && c.data)
+    .at(-1)?.data;
+  if (!audio) throw new Error("tts: no audio in response");
+  const bytes = Buffer.from(audio, "base64");
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+function ttsRequest(text: string) {
+  return fetch(`${API}/interactions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": key() },
     body: JSON.stringify({
@@ -127,17 +149,7 @@ export async function synthesize(text: string): Promise<ArrayBuffer> {
       response_format: { type: "audio" },
       generation_config: { speech_config: [{ voice: TTS_VOICE() }] },
     }),
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(12000),
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`tts ${res.status}`);
-  const data = (await res.json()) as { steps?: { type?: string; content?: { type?: string; data?: string }[] }[] };
-  const audio = (data.steps ?? [])
-    .filter((s) => s.type === "model_output")
-    .flatMap((s) => s.content ?? [])
-    .filter((c) => c.type === "audio" && c.data)
-    .at(-1)?.data;
-  if (!audio) throw new Error("tts: no audio in response");
-  const bytes = Buffer.from(audio, "base64");
-  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
