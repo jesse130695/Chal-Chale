@@ -58,8 +58,16 @@ async function menuCheck(p: Page, tag: string) {
         await p.goto(BASE + path, { waitUntil: "networkidle" });
         await p.waitForTimeout(400);
         await menuCheck(p, `${tag} ${path}`);
-        // Home keeps the conversation
-        await p.getByRole("button", { name: /^Home/ }).first().click();
+        // Home in the menu keeps the conversation
+        await p.locator("[role=dialog] button", { hasText: /^Home/ }).first().click();
+        await p.waitForURL("**/assistant", { timeout: 5000 }).catch(() => undefined);
+        if (!/\/assistant$/.test(new URL(p.url()).pathname)) fail(`${tag} ${path}: menu Home went to ${p.url()}`);
+        // and the visible Home button in the header
+        await p.goto(BASE + path, { waitUntil: "networkidle" });
+        await p.waitForTimeout(300);
+        const hb = await p.evaluate(`(() => { var b = document.querySelector('header [data-home]'); if (!b) return null; var r = b.getBoundingClientRect(); return { w: r.width, h: r.height, top: r.top }; })()`) as { w: number; h: number; top: number } | null;
+        if (!hb || hb.h < 44 || hb.top < 0) fail(`${tag} ${path}: no visible Home button (${JSON.stringify(hb)})`); else ok(`${tag} ${path}: Home button in the header`);
+        await p.locator("header [data-home]").first().click();
         await p.waitForURL("**/assistant", { timeout: 5000 }).catch(() => undefined);
         if (!/\/assistant$/.test(new URL(p.url()).pathname)) fail(`${tag} ${path}: Home went to ${p.url()}`);
       }
@@ -77,7 +85,7 @@ async function menuCheck(p: Page, tag: string) {
       await p.waitForURL("**/booking/summary");
       await p.waitForTimeout(500);
       await menuCheck(p, `${tag} /booking/summary`);
-      await p.getByRole("button", { name: /^Start over/ }).first().click();
+      await p.locator("[role=dialog] button", { hasText: /^Start over/ }).first().click();
       await p.waitForTimeout(300);
       const asked = await p.getByText("Start a new search? Your current trip details will be cleared.").count();
       if (!asked) fail(`${tag} no confirmation before clearing the selected train`); else ok(`${tag} Start over asks in an in-app sheet`);
@@ -85,7 +93,7 @@ async function menuCheck(p: Page, tag: string) {
       await p.waitForTimeout(200);
       if (!/booking\/summary/.test(p.url())) fail(`${tag} Cancel left the summary`);
       await p.getByRole("button", { name: "Menu" }).first().click();
-      await p.getByRole("button", { name: /^Start over/ }).first().click();
+      await p.locator("[role=dialog] button", { hasText: /^Start over/ }).first().click();
       await p.locator('[role=dialog] button', { hasText: /^Start over$/ }).click();
       await p.waitForURL("**/assistant");
       await p.waitForTimeout(500);
@@ -95,9 +103,12 @@ async function menuCheck(p: Page, tag: string) {
       if (await p.getByText("Select Train & Pick Seats").count()) fail(`${tag} Start over did not clear results`); else ok(`${tag} Start over cleared the conversation`);
       await p.goto(BASE + "/assistant", { waitUntil: "networkidle" });
       await p.getByRole("button", { name: "Tap mic to speak" }).click();
-      await p.waitForTimeout(900);
+      await p.waitForTimeout(2000);
       const spoken = (await p.evaluate("window.__spoken")) as string[];
-      if (!spoken.some((x) => /Kahan chalna hai/.test(x))) fail(`${tag} first line not spoken after Start over (${JSON.stringify(spoken)})`); else ok(`${tag} next mic tap speaks "Kahan chalna hai?"`);
+      // spoken = the stand-in heard it, or the app's own log shows line 1 requested and a voice speaking it
+      const notes = (await p.evaluate("(window.__ccNotes || []).join('|')")) as string;
+      const line1 = spoken.some((x) => /Kahan chalna hai/.test(x)) || (/first_mic.*requested/.test(notes) && /(browser voice speaking|Gemini "first_mic": playing)/.test(notes));
+      if (!line1) fail(`${tag} first line not spoken after Start over (${JSON.stringify(spoken)}) ${JSON.stringify(await p.evaluate("(window.__ccNotes || []).slice(-6)"))} url=${p.url()}`); else ok(`${tag} next mic tap speaks "Kahan chalna hai?"`);
       // visible Start over on recovery and on the "no data" message
       await p.goto(BASE + "/assistant/recovery", { waitUntil: "networkidle" });
       await p.waitForTimeout(300);

@@ -1,5 +1,7 @@
 "use client";
 
+import { debugNote } from "../debug";
+
 // Speech input: the browser's SpeechRecognition (Hindi and English) plus a Web Audio AnalyserNode on the same
 // microphone, so the orb, rings and waveform follow the real input level.
 
@@ -48,7 +50,8 @@ let raf = 0;
 let finalText = "";
 let interimText = "";
 let confidences: number[] = [];
-let altTexts: string[] = []; // up to 5 whole-utterance alternatives (maxAlternatives = 5), best first
+let altTexts: string[] = [];
+let lastEndAt = 0; // when the previous recognizer was released // up to 5 whole-utterance alternatives (maxAlternatives = 5), best first
 let handlers: RecognizerHandlers | null = null;
 let ended = false;
 let paused = false;
@@ -104,8 +107,15 @@ export async function checkPermission(): Promise<"granted" | "denied" | "prompt"
 }
 
 /** Ask for the microphone (only when the traveller taps the mic). */
+/** iPhone and iPad (Safari and Chrome are both WebKit there). */
+export const IS_IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints ?? 0) > 1));
+
 export async function requestMic(): Promise<"granted" | "denied" | "unsupported"> {
+  // iPhone: a separate microphone stream next to speech recognition stops the second session from hearing
+  // anything. The recognizer asks for the microphone itself; the level comes from the words instead.
+  if (IS_IOS) return "granted";
   if (!navigator.mediaDevices?.getUserMedia) return "unsupported";
+  if (stream) return "granted"; // keep one stream for the visit
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     return "granted";
@@ -113,6 +123,16 @@ export async function requestMic(): Promise<"granted" | "denied" | "unsupported"
     const name = (e as { name?: string }).name;
     return name === "NotAllowedError" || name === "SecurityError" ? "denied" : "unsupported";
   }
+}
+
+let wordDecay: ReturnType<typeof setInterval> | null = null;
+let wordLvl = 0;
+/** Level from incoming words (iPhone, where no separate microphone stream is opened). */
+function wordLevel(h: RecognizerHandlers) {
+  if (stream) return;
+  wordLvl = 0.75;
+  h.onLevel(wordLvl);
+  if (!wordDecay) wordDecay = setInterval(() => { wordLvl *= 0.8; h.onLevel(wordLvl < 0.05 ? 0 : wordLvl); if (wordLvl < 0.05 && wordDecay) { clearInterval(wordDecay); wordDecay = null; } }, 90);
 }
 
 function startLevel(h: RecognizerHandlers) {
@@ -168,50 +188,83 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
   softQuiet = false;
   ended = false;
   paused = false;
-  rec = new Ctor();
-  rec.lang = lang;
-  rec.continuous = true;
-  rec.interimResults = true;
-  rec.maxAlternatives = 5; // checked against the station lexicon: a misheard place name is often right in alternative 2–5
-  rec.onresult = (e) => {
-    if (gen !== generation || ended) return;
-    let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const r = e.results[i];
-      if (r.isFinal) {
-        finalText = `${finalText} ${r[0].transcript}`.trim();
-        // iOS WebKit reports confidence 0 (unknown): only real values count
-        if (typeof r[0].confidence === "number" && r[0].confidence > 0) confidences.push(r[0].confidence);
-      } else interim += r[0].transcript;
-    }
-    interimText = interim.trim();
-    // whole-utterance alternatives: alternative k of every result in this session (falling back to the first)
+  // One listening session may need several recognizer instances: iPhone (Safari and Chrome) often ends or
+  // errors right after start, or after a few silent seconds, before the traveller has said anything. Until words
+  // are heard, such an end is not the traveller's turn ending: a fresh recognizer is started at once, up to the
+  // 8 s no-speech limit. Only then (or after words) does the session end.
+  const deadline = Date.now() + ENDPOINT.noSpeechMs;
+  const heardAnything = () => Boolean(`${finalText} ${interimText}`.trim());
+  let restarts = 0;
+  const respawn = (why: string) => {
+    if (gen !== generation || ended || paused) return;
+    if (heardAnything() || Date.now() > deadline - 400 || restarts >= 12) { finish(); return; }
+    restarts++;
+    debugNote(`microphone restarted (${why})`);
+    const old = rec;
+    if (old) { old.onend = null; old.onresult = null; old.onerror = null; try { old.abort(); } catch { /* ignore */ } }
+    rec = null;
+    setTimeout(() => { if (gen === generation && !ended && !paused) spawn(); }, 180);
+  };
+  const spawn = () => {
+    const r = new Ctor();
+    rec = r;
+    r.lang = lang;
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 5; // checked against the station lexicon: a misheard place name is often right in alternative 2–5
+    const keptFinal = finalText; // words from an earlier instance of this session stay
+    r.onresult = (e) => {
+      if (gen !== generation || ended || rec !== r) return;
+      let fin = keptFinal;
+      let interim = "";
+      for (let i = 0; i < e.results.length; i++) {
+        const x = e.results[i];
+        if (x.isFinal) {
+          fin = `${fin} ${x[0].transcript}`.trim();
+          if (i >= e.resultIndex && typeof x[0].confidence === "number" && x[0].confidence > 0) confidences.push(x[0].confidence);
+        } else interim += x[0].transcript;
+      }
+      finalText = fin;
+      interimText = interim.trim();
+      try {
+        const n = Math.max(...Array.from({ length: e.results.length }, (_, i) => e.results[i].length));
+        altTexts = Array.from({ length: Math.min(5, n) }, (_, k) =>
+          `${keptFinal} ${Array.from({ length: e.results.length }, (_, i) => (e.results[i][k] ?? e.results[i][0]).transcript).join(" ")}`.replace(/\s+/g, " ").trim(),
+        ).filter((t, i, all) => t && all.indexOf(t) === i);
+      } catch { altTexts = []; }
+      wordLevel(h);
+      h.onInterim(finalText, interimText);
+      armEndpoint();
+    };
+    r.onerror = (e) => {
+      if (gen !== generation || ended || rec !== r) return;
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") { h.onError("denied"); return; }
+      // before any words: start again instead of failing (iOS reports aborted / no-speech / audio-capture early)
+      if (!heardAnything()) return respawn(e.error);
+      const kind = e.error === "no-speech" ? "no-speech" : e.error === "network" ? "network" : e.error === "aborted" ? "aborted" : "other";
+      if (kind !== "aborted") h.onError(kind);
+    };
+    r.onend = () => {
+      if (gen !== generation || paused || rec !== r) return;
+      if (!heardAnything()) return respawn("ended early");
+      finish();
+    };
     try {
-      const n = Math.max(...Array.from({ length: e.results.length }, (_, i) => e.results[i].length));
-      altTexts = Array.from({ length: Math.min(5, n) }, (_, k) =>
-        Array.from({ length: e.results.length }, (_, i) => (e.results[i][k] ?? e.results[i][0]).transcript).join(" ").replace(/\s+/g, " ").trim(),
-      ).filter((t, i, all) => t && all.indexOf(t) === i);
-    } catch { altTexts = []; }
-    h.onInterim(finalText, interimText);
-    armEndpoint();
+      r.start();
+      debugNote(restarts ? `microphone listening again (${lang})` : `microphone listening (${lang})`);
+    } catch (e) {
+      // the previous instance is still closing: try again in a moment
+      if (restarts < 12) respawn(`start refused: ${(e as Error).name}`);
+      else h.onError("other");
+    }
   };
-  rec.onerror = (e) => {
-    if (gen !== generation || ended) return;
-    const kind = e.error === "not-allowed" || e.error === "service-not-allowed" ? "denied" : e.error === "no-speech" ? "no-speech" : e.error === "network" ? "network" : e.error === "aborted" ? "aborted" : "other";
-    if (kind !== "aborted") h.onError(kind);
-  };
-  rec.onend = () => {
-    if (gen !== generation || paused) return;
-    finish();
-  };
-  try {
-    rec.start();
-  } catch {
-    h.onError("other");
-    return false;
-  }
+  // a recognizer started right after the previous one (or right after the app spoke) is often refused on iPhone:
+  // wait for the audio to be released
+  const since = Date.now() - lastEndAt;
+  if (since < 350) setTimeout(() => { if (gen === generation && !ended && !paused) spawn(); }, 350 - since);
+  else spawn();
   // nothing said at all: end the session after 8 s (recovery screen)
-  noSpeechTimer = setTimeout(() => { if (gen === generation && !ended && !`${finalText}${interimText}`.trim()) finishNow(); }, ENDPOINT.noSpeechMs);
+  noSpeechTimer = setTimeout(() => { if (gen === generation && !ended && !heardAnything()) finishNow(); }, ENDPOINT.noSpeechMs);
   startLevel(h);
   return true;
 }
@@ -228,6 +281,7 @@ function finishNow() {
 function finish() {
   if (ended) return;
   ended = true;
+  lastEndAt = Date.now();
   clearTimers();
   const text = `${finalText} ${interimText}`.trim();
   const conf = confidences.length ? confidences.reduce((a, b) => a + b, 0) / confidences.length : null;
@@ -271,6 +325,7 @@ export function clearTranscript() {
 
 /** Cancel without delivering (back button, navigation, and before the app speaks). */
 export function cancelListening() {
+  if (!ended) lastEndAt = Date.now();
   ended = true;
   clearTimers();
   generation += 1;

@@ -1,6 +1,6 @@
 "use client";
 
-import { addMessage, handleTurn, hasUnfinishedBooking, isOffline, lineReady, resetConversation, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
+import { addMessage, haltActivity, handleTurn, hasUnfinishedBooking, markActivity, isOffline, lineReady, resetConversation, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
 import { logEvent } from "../events";
 import { debugNote, debugSet } from "../debug";
 import { showSoundHintOnce } from "../sound-help";
@@ -22,11 +22,16 @@ onBeforeSpeak(() => {
   if (isListening()) {
     cancelListening();
     setState({ micLevel: 0, voice: getState().voice === "listening" ? "idle" : getState().voice });
+    return true;
   }
+  // a session that just ended also needs the audio released before speaking
+  return Date.now() - lastListenEnd < 400;
 });
+let lastListenEnd = 0;
 
 /** Mic tap from any screen. Audio is unlocked inside the tap; the first tap of a visit speaks line 1 first. */
 export async function tapMic(nav: Nav) {
+  markActivity();
   // Everything up to the first spoken line runs synchronously inside this tap (iPhone allows sound only from a tap):
   // the shared <audio> element and speechSynthesis are both started here. No await comes before line 1 starts.
   const firstLine = !getState().firstMicDone && recognitionSupported() && !isListening();
@@ -105,7 +110,10 @@ function bestAlternative(text: string, alternatives?: string[]): string {
 function completeTrip(text: string): boolean {
   // a yes/no to "Varanasi?" is a complete answer: the shorter pause applies
   if (getState().pending?.slot === "station-confirm" && /^(haan|haa|ha|han|yes|ji|nahi|nahin|no|हाँ|हां|जी|नहीं|ना)(?![\p{L}\p{M}])/iu.test(text.trim())) return true;
-  return completeKey(text) !== null;
+  if (completeKey(text) !== null) return true;
+  // route heard and only the date missing: the question comes after the shorter pause too
+  const t = mergeTrip(getState().trip, parseLocal(text, today()));
+  return Boolean(t.from && t.to && t.from !== t.to);
 }
 
 function completeKey(text: string): string | null {
@@ -139,6 +147,7 @@ function beginListening(nav: Nav, lang: "hi-IN" | "en-IN" = recLang(), retried =
     },
     onLevel: (level) => setState({ micLevel: level }),
     onFinal: (heardText, confidence, alternatives) => {
+      lastListenEnd = Date.now();
       const text = bestAlternative(heardText, alternatives);
       setState({ transcript: text, interim: "", micLevel: 0, listenNote: null });
       if (isEcho(text)) {
@@ -269,9 +278,8 @@ export function stopHere() {
 
 /** Home: Voice Idle, keeping the current conversation (mic and speech stop). */
 export function goHome(nav: Nav) {
-  cancelListening();
-  stopSpeaking("navigate");
-  setState({ voice: "idle", micLevel: 0, sheet: null });
+  cancelListening(); // the microphone stops at once
+  haltActivity(); // speech, queued speech and any turn still finishing stop too
   nav("/assistant");
 }
 

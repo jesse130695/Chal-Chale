@@ -34,7 +34,7 @@ let audioEl: HTMLAudioElement | null = null;
 let current: Current | null = null;
 let seq = 0;
 let levelListener: LevelFn | null = null;
-let beforeSpeak: (() => void) | null = null;
+let beforeSpeak: (() => boolean | void) | null = null;
 let soundProblem: ((why: string) => void) | null = null;
 
 /** Registered by the app shell: a line could not be played (blocked, rejected or a speech error) → banner. */
@@ -54,11 +54,12 @@ export function onOutputLevel(fn: LevelFn | null) {
 }
 
 /** Registered by the voice controller: stops the recognizer before any spoken reply. */
-export function onBeforeSpeak(fn: (() => void) | null) {
+export function onBeforeSpeak(fn: (() => boolean | void) | null) {
   beforeSpeak = fn;
 }
 
 const log = (s: string) => debugNote(s);
+const IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints ?? 0) > 1));
 const errText = (e: unknown) => {
   const x = e as { name?: string; message?: string };
   return `${x?.name ?? "Error"}${x?.message ? `: ${x.message}` : ""}`.slice(0, 90);
@@ -282,7 +283,14 @@ const isFixed = (id?: string) => Boolean(id && (PHRASES as Record<string, { fixe
  * element when the Gemini clip is already loaded, otherwise speechSynthesis.speak() — both before any await.
  */
 export function speak(opts: SpeakOptions): Promise<Result> {
-  beforeSpeak?.(); // never record while speaking
+  const wasListening = beforeSpeak?.() === true; // never record while speaking
+  // the microphone was just on: on iPhone the audio needs a moment to switch from recording back to the
+  // speaker, or the line plays silently (or very quietly through the earpiece)
+  if (wasListening && IOS) return new Promise((r) => setTimeout(r, 200)).then(() => speakNow(opts));
+  return speakNow(opts);
+}
+
+function speakNow(opts: SpeakOptions): Promise<Result> {
   stopSpeaking("mic");
   const me: Current = { id: ++seq };
   current = me;
@@ -433,6 +441,7 @@ function speakBrowser(me: Current, opts: SpeakOptions, chars: number, why: strin
     }, chars * 90 + 3500);
     const go = () => {
       try {
+        try { synth.resume(); } catch { /* iOS can leave the synthesizer paused after the microphone */ }
         synth.speak(u);
         logEvent("tts_played", { chars, engine: "browser" });
       } catch (e) {

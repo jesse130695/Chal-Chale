@@ -53,4 +53,6 @@ export const STATION_VARIANTS: Record<string, string[]> = {
   GZB: ["ghaziabad", "gaziabad", "गाज़ियाबाद"],
   MYS: ["mysuru", "mysore", "मैसूर"],
   MDU: ["madurai", "madurei", "मदुरै"],
+  MAU: ["मऊ", "mau nath bhanjan", "मऊनाथ भंजन"],
+  ANG: ["ahmednagar", "ahmadnagar", "अहमदनगर"],
 };

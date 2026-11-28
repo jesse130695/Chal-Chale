@@ -1,5 +1,7 @@
 import { STATION_VARIANTS } from "./station-variants";
 import { MORE_STATIONS } from "./stations-more";
+import { SHEET_CITIES, SHEET_STATIONS } from "./sheet-places";
+import { NO_STATION, SHEET_CITY_CODES } from "./sheet-codes";
 import type { Station, Train, Traveller } from "./types";
 
 // SAMPLE DATA. Times, fares and seat statuses are illustrative, follow the reference screens and are
@@ -70,6 +72,66 @@ for (const st of MORE_STATIONS) if (!STATIONS.some((x) => x.code === st.code)) S
 // spoken variants, old names and common mishearings (lib/station-variants.ts)
 for (const st of STATIONS) {
   for (const v of STATION_VARIANTS[st.code] ?? []) if (!st.aliases.includes(v)) st.aliases.push(v);
+}
+
+/** Places the traveller may name that have no railway station (honest answer, nearest city with one). */
+export const NO_STATION_PLACES = new Map<string, { city: string; hi: string; nearest: string | null }>();
+
+// The India location & railway master reference (docs/…xlsx → lib/sheet-places.ts): station names and city
+// names in Hinglish, Hindi and English. A station in a city the lexicon already has joins that city (searches
+// cover every station of a city); a new city becomes a new station. A name already used by another station is
+// never added twice.
+{
+  const owner = new Map<string, string>();
+  for (const st of STATIONS) for (const a of st.aliases) owner.set(a.toLowerCase(), st.code);
+  const cityKey = (x: string) => x.toLowerCase().replace(/\s*\(.*\)\s*/g, "").replace(/^new /, "").replace(/ (jn|junction|cantt|city|central|terminus|t)\.?$/g, "").trim();
+  const byCity = new Map<string, Station>();
+  for (const st of STATIONS) byCity.set(cityKey(st.city), st);
+  byCity.set("delhi", STATIONS.find((x) => x.code === "NDLS")!);
+  const add = (st: Station, names: string[]) => {
+    for (const raw of names) {
+      const n = raw.trim().toLowerCase().replace(/\s*\(.*?\)\s*/g, " ").replace(/\s+/g, " ").trim();
+      if ((n.length < 3 && !/[\u0900-\u097F]/.test(n)) || n.length < 2 || owner.has(n)) continue; // "मऊ" is a real name
+      owner.set(n, st.code);
+      st.aliases.push(n);
+    }
+  };
+  for (const r of SHEET_STATIONS) {
+    const cityOwner = owner.get(r.cityHi.toLowerCase()) || owner.get(r.cityEn.toLowerCase());
+    const existing = STATIONS.find((x) => x.code === r.code) ?? byCity.get(cityKey(r.cityEn)) ?? byCity.get(cityKey(r.cityHl)) ?? (cityOwner ? STATIONS.find((x) => x.code === cityOwner) : undefined);
+    const names = [r.nameEn, r.nameHl, r.nameHi, r.cityEn, r.cityHl, r.cityHi, r.code.length >= 3 ? r.code : ""];
+    if (existing) { add(existing, names); continue; }
+    const st: Station = { code: r.code, name: r.nameEn, city: r.cityEn.replace(/\s*\(.*\)/, ""), hi: r.cityHi || r.nameHi, aliases: [] };
+    STATIONS.push(st);
+    byCity.set(cityKey(st.city), st);
+    add(st, names);
+  }
+  // city names in Hindi and Hinglish for every city that has a station (sheet, lexicon, or lib/sheet-codes.ts)
+  for (const c of SHEET_CITIES) {
+    let st = byCity.get(cityKey(c.en)) ?? byCity.get(cityKey(c.hl));
+    const code = SHEET_CITY_CODES[c.en];
+    if (!st && code) {
+      st = STATIONS.find((x) => x.code === code);
+      if (!st) {
+        st = { code, name: c.en, city: c.en, hi: c.hi, aliases: [] };
+        STATIONS.push(st);
+      }
+      byCity.set(cityKey(c.en), st);
+    }
+    if (st) add(st, [c.en, c.hl, c.hi, code && code.length >= 3 && st.code === code ? code : ""]);
+    else if (c.en in NO_STATION) {
+      for (const n of [c.en, c.hl, c.hi]) {
+        const k = n.trim().toLowerCase();
+        if (k.length >= 2 && !owner.has(k)) { NO_STATION_PLACES.set(k, { city: c.en, hi: c.hi, nearest: NO_STATION[c.en] }); owner.set(k, ""); }
+      }
+    }
+  }
+}
+
+// variants for stations the sheet added (second pass; never a name another station already has)
+{
+  const owned = new Set(STATIONS.flatMap((x) => x.aliases));
+  for (const st of STATIONS) for (const v of STATION_VARIANTS[st.code] ?? []) if (!owned.has(v)) { st.aliases.push(v); owned.add(v); }
 }
 
 

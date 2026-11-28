@@ -3,11 +3,12 @@
 // the model's output (station codes must exist in the lexicon, dates must be real and in the future).
 
 import { addDays, parseISODate } from "./format";
-import { STATIONS, station } from "./sample-data";
+import { NO_STATION_PLACES, STATIONS, station } from "./sample-data";
 import { placeDistance } from "./phonetic";
-import { MORE_STATIONS } from "./stations-more";
+import { STATION_VARIANTS } from "./station-variants";
 
-const MORE_CODES = new Set(MORE_STATIONS.map((x) => x.code));
+// the busiest stations (the ones with spoken variants) win close medium matches
+const BUSY = new Set(Object.keys(STATION_VARIANTS));
 import type { ClassCode, ReplyLang, Trip } from "./types";
 
 export type Intent =
@@ -34,6 +35,7 @@ export interface LocalParse {
   corrected?: Partial<Record<"from" | "to", string>>; // misheard words corrected to a station (strong match)
   confirmStation?: { code: string; role: "from" | "to"; heard: string }; // medium match: ask "Varanasi?"
   unknownPlace?: { heard: string; role: "from" | "to"; nearest: string[] }; // no match: ask with 3 closest
+  noStation?: { city: string; hi: string; role: "from" | "to"; nearest: string | null }; // a real place with no railway station
   highlights: Highlight[];
   lang: ReplyLang;
 }
@@ -91,7 +93,7 @@ function bestPlaces(heard: string): { code: string; d: number }[] {
       if (d < best) best = d;
     }
     // busier stations are likelier when two medium matches are close (Varanasi before Vasco for "वसी")
-    byCode.set(st.code, MORE_CODES.has(st.code) || best <= SURE ? best : Math.max(SURE + 0.01, best - 0.08)); // ranking only: never turns a medium match into a sure one
+    byCode.set(st.code, !BUSY.has(st.code) || best <= SURE ? best : Math.max(SURE + 0.01, best - 0.08)); // ranking only: never turns a medium match into a sure one
   }
   return [...byCode.entries()].map(([code, d]) => ({ code, d })).sort((x, y) => x.d - y.d);
 }
@@ -229,11 +231,26 @@ export function parseLocal(input: string, today: string): LocalParse {
     // the other end is a misheard or unknown place in the destination position: this one is the origin
     if (fromMarker(h) || unsure?.role === "to" || unknown?.role === "to") out.from = h.code; else out.to = h.code;
   }
+  // a real place with no railway station (Gangtok, Shillong, Leh…): said honestly, never guessed as another city
+  if (!(out.from && out.to)) {
+    const low = text.toLowerCase();
+    for (const [name, info] of NO_STATION_PLACES) {
+      const i = low.search(new RegExp(`(^|[^\\p{L}\\p{M}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^\\p{L}\\p{M}])`, "u"));
+      if (i < 0) continue;
+      const start = i === 0 && low.startsWith(name) ? 0 : i + 1;
+      const role = roleAt(text, start, start + name.length) ?? (out.to ? "from" : "to");
+      if (out[role]) continue;
+      out.noStation = { city: info.city, hi: info.hi, role, nearest: info.nearest };
+      out.unknownPlace = undefined;
+      out.confirmStation = undefined;
+      break;
+    }
+  }
   for (const h of hits) out.highlights.push({ start: h.start, end: h.end, kind: "station", fix: h.exact ? undefined : station(h.code).city });
   for (const h of hits) if (!h.exact) (out.corrected ??= {})[out.from === h.code ? "from" : "to"] = h.heard ?? "";
   if (ambiguous && !(out.from && out.to)) out.stationOptions = ambiguous;
   // a place heard in the origin/destination position that is only a medium match: ask once ("Varanasi?")
-  if (unsure && !out[unsure.role]) {
+  if (out.noStation) { /* honest no-station answer wins */ } else if (unsure && !out[unsure.role]) {
     out.confirmStation = { code: unsure.code, role: unsure.role, heard: unsure.heard };
     out.highlights.push({ start: unsure.start, end: unsure.end, kind: "station", fix: `${station(unsure.code).city}?` });
   } else if (unknown && !out[unknown.role]) {

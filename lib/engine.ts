@@ -23,8 +23,25 @@ export function bindNavigation(nav: Nav, path: string) {
   navigate = nav;
   currentPath = path;
 }
+let busySince = 0;
+let turnStartedAt = 0;
+let haltedAt = 0;
 function go(path: string) {
+  if (turnStartedAt < haltedAt && path !== "/assistant") return; // Home was pressed: a turn still finishing never navigates
   if (currentPath !== path) navigate(path);
+}
+
+/** A new action by the traveller (tap, mic, chip): its navigation and speech are allowed again. */
+export function markActivity() {
+  turnStartedAt = Date.now();
+}
+
+/** Home: stop whatever is happening right now (turn, speech, queued speech); later results never navigate. */
+export function haltActivity() {
+  haltedAt = Date.now();
+  stopSpeaking("navigate");
+  cancelQueuedSpeech();
+  setState({ busy: false, loading: null, voice: "idle", micLevel: 0, sheet: null, transcript: "", interim: "", listenNote: null });
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -209,6 +226,7 @@ export async function say(
 export async function speakPhrase(id: PhraseId, p: Parameters<typeof tripValues>[1], lang: ReplyLang, extra?: PhraseValues, immediate = false) {
   const s = getState();
   if (!s.settings.speaker) return; // speaker off: nothing is sent to text-to-speech
+  if (turnStartedAt < haltedAt && id !== "first_mic") return; // Home was pressed: the turn stays silent
   const ttsLang = ttsLangFor(id, lang);
   const values = { ...tripValues({ lang: ttsLang, today: today() }, p), ...(extra ?? {}) };
   const { tts } = renderPhrase(id, ttsLang, values);
@@ -237,6 +255,15 @@ export function preloadFirstLine() {
     const l = lineFor("first_mic", lang);
     void preloadClip("first_mic", l.text, l.lang);
   }
+  // the questions and the "didn't catch that" line too, so they start at once (cached clips only)
+  setTimeout(() => {
+    for (const id of ["ask_date", "ask_to", "ask_from", "not_understood"] as PhraseId[]) {
+      for (const lang of ["hinglish", "hindi", "english"] as ReplyLang[]) {
+        const l = lineFor(id, lang);
+        void preloadClip(id, l.text, l.lang);
+      }
+    }
+  }, 1500);
 }
 
 /** Speak taps too once the conversation is in voice (summary, confirmation), not only spoken turns. */
@@ -401,7 +428,10 @@ const LOW_CONFIDENCE = 0.5;
 
 export async function handleTurn(input: TurnInput) {
   const s0 = getState();
-  if (s0.busy) return;
+  // one turn at a time; a turn that has been busy for more than 12 s is treated as finished
+  if (s0.busy && Date.now() - busySince < 12_000) return;
+  busySince = Date.now();
+  turnStartedAt = Date.now();
   cancelQueuedSpeech();
   const via = input.via;
   let spec: { key: string; promise: Promise<TrainsData> } | null = null;
@@ -518,6 +548,28 @@ export async function handleTurn(input: TurnInput) {
       }
     }
 
+    // a real place with no railway station (Gangtok, Shillong, Leh…): said honestly; the nearest city with a
+    // station is offered with Haan / Nahi, or the traveller names another city
+    if (local.intent === "trip" && local.noStation && !localTrip[local.noStation.role]) {
+      const ns = local.noStation;
+      showUser();
+      setState({ trip: { ...localTrip, trainNumber: undefined, seatId: undefined }, lastLang: llang });
+      const en = llang === "english";
+      const place = en ? ns.city : ns.hi || ns.city;
+      if (ns.nearest) {
+        const near = station(ns.nearest).city;
+        setState({ pending: { slot: "station-confirm", code: ns.nearest, role: ns.role, heard: ns.city } });
+        debugMark("questionShown");
+        const guess = { ...localTrip, [ns.role]: ns.nearest, trainNumber: undefined, seatId: undefined } as Trip;
+        if (guess.from && guess.to && guess.date && guess.from !== guess.to) void fetchTrains(guess).catch(() => undefined);
+        await sayText(en ? `${place} has no railway station. The nearest is ${near}. Search from there?` : `${place} mein railway station nahi hai. Sabse paas ${near} hai. Wahan ki train dekhun?`, via, llang, { kind: "station-confirm", data: { code: ns.nearest, role: ns.role } });
+        return;
+      }
+      setState({ pending: { slot: ns.role }, loading: null });
+      debugMark("questionShown");
+      await sayText(en ? `${place} has no railway station. Say or type a nearby city.` : `${place} mein railway station nahi hai. Paas ka koi shehar boliye ya type kijiye.`, via, llang);
+      return;
+    }
     // a place in the origin/destination position that matches nothing: ask now with the 3 closest (no model wait)
     if (local.intent === "trip" && local.unknownPlace && !localTrip[local.unknownPlace.role]) {
       showUser();
@@ -528,6 +580,13 @@ export async function handleTurn(input: TurnInput) {
     if (spec) {
       setState({ lastLang: llang, lowConfidenceTurns: 0, recovery: null });
       return await runSearch(via, llang, spec.promise);
+    }
+
+    // Route known, only the date (or passengers…) missing: ask the one question now (within a second), no model wait
+    if (local.intent === "trip" && localTrip.from && localTrip.to && localTrip.from !== localTrip.to && !local.stationOptions && !local.unknownPlace && !local.confirmStation && !local.noStation) {
+      showUser();
+      setState({ trip: { ...localTrip, trainNumber: undefined, seatId: undefined }, lastLang: llang, lowConfidenceTurns: 0, recovery: null });
+      return await continueTrip(via, llang);
     }
 
     // The lexicon's own reading, used when the model is slow or unavailable (free tier: daily limit, slow days).
@@ -857,6 +916,7 @@ function noTrainsText(t: Trip, alt: { kind: "date"; date: string; reason: string
 // ---------------------------------------------------------------- selection, summary, booking
 
 export async function selectTrain(trainNumber: string, via: "voice" | "chat") {
+  markActivity();
   const s = getState();
   const r = s.results?.find((x) => x.train.number === trainNumber);
   if (!r) return;
@@ -886,6 +946,7 @@ export function setClass(classCode: ClassCode) {
 }
 
 export async function confirmBooking(via: "voice" | "chat") {
+  markActivity();
   const s = getState();
   const v = bookingView(s);
   if (!v || !s.sessionId || s.busy) return;

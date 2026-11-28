@@ -1,7 +1,8 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Bell, ChevronLeft, EllipsisVertical, UserRound } from "lucide-react";
+import { Bell, ChevronLeft, EllipsisVertical, House, UserRound } from "lucide-react";
+import { goHome } from "@/lib/voice/controller";
 import { useRouter } from "next/navigation";
 import { LogoTile } from "./Logo";
 import { setState, useApp, type SheetKind } from "@/lib/store";
@@ -60,6 +61,7 @@ export function HeaderA({ title, children, menu = true }: { title: string; child
           <p className="text-[11px] font-medium uppercase leading-[14px] tracking-[0.05em] text-[#6c6b79]">Chal Chale</p>
           <p className="font-display truncate text-[18.5px] font-semibold leading-[23px] tracking-[-0.02em] text-ink">{title}</p>
         </div>
+        <HomeButton />
         {menu && (
           <button type="button" aria-label="Menu" onClick={() => openSheet("menu")} className="press flex h-11 w-9 shrink-0 items-center justify-center text-ink">
             <EllipsisVertical size={22} strokeWidth={2.2} aria-hidden />
@@ -84,10 +86,21 @@ export function HeaderB({ title, onBack, hideBack = false }: { title: string; on
       {!hideBack && <BackCircle onClick={onBack ?? (() => router.back())} />}
       <LogoTile size={32} />
       <h1 className="font-display min-w-0 flex-1 truncate text-[18.5px] font-semibold tracking-[-0.02em] text-ink">{title}</h1>
+      <HomeButton />
       <button type="button" aria-label="Menu" onClick={() => openSheet("menu")} className="press flex h-11 w-9 shrink-0 items-center justify-center text-ink">
         <EllipsisVertical size={22} strokeWidth={2.2} aria-hidden />
       </button>
       <ProfileButton />
     </header>
+  );
+}
+
+/** Home, visible on every screen: stops the microphone, speech and any search at once, then Voice Idle. */
+export function HomeButton() {
+  const router = useRouter();
+  return (
+    <button type="button" aria-label="Home" onClick={() => goHome((p) => router.push(p))} className="press flex h-11 w-9 shrink-0 items-center justify-center text-ink" data-home>
+      <House size={21} strokeWidth={2.1} aria-hidden />
+    </button>
   );
 }

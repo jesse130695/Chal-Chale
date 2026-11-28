@@ -1,0 +1,2 @@
+import { parseLocal } from "../lib/nlu-local";
+for (const s of ["Delhi se Gangtok jana hai", "दिल्ली से शिलांग", "Delhi se Leh kal", "Delhi se मऊ", "दिल्ली से अहिल्यानगर", "Delhi se Varanasi ki train batao", "दिल्ली से वाराणसी की ट्रेन बताओ", "Delhi se Manali"]) { const p = parseLocal(s, "2026-11-28"); console.log(s.padEnd(34), p.from, p.to, JSON.stringify(p.noStation ?? ""), p.confirmStation?.code ?? "", p.unknownPlace?.nearest ?? ""); }
