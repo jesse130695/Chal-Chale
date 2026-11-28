@@ -1,7 +1,3 @@
-import { STATIONS } from "../lib/sample-data";
-import { SHEET_CITIES } from "../lib/sheet-places";
 import { parseLocal } from "../lib/nlu-local";
-console.log("stations:", STATIONS.length, "aliases:", STATIONS.reduce((n, s) => n + s.aliases.length, 0));
-let ok = 0; const miss: string[] = [];
-for (const c of SHEET_CITIES) { const p = parseLocal(`Delhi se ${c.hi} jana hai`, "2026-11-28"); if (p.to && p.to !== "NDLS") ok++; else if (!/Dilli|Delhi/.test(c.en)) miss.push(c.en); }
-console.log("sheet cities recognised by Hindi name:", ok, "/", SHEET_CITIES.length, "missing:", miss.length, miss.join(" | "));
+const xs = ["मुझे दिल्ली से वाराणसी जाना है", "Mujhe Delhi se Varanasi jana hai", "mujhe Delhi se Varanasi Jana hai", "मुझे दिल्ली से वाराणसी जाना", "Delhi se Varanasi jana hai", "दिल्ली से बनारस", "mujhe dilli se varanasi jaana hai", "मुझे दिल्ली से वाराणसी जाना है।", "Mujhe Delhi se Varanasi Jana Hai.", "मुझे दिल्ली से वाराणसी", "Delhi se Varanasi ke liye", "दिल्ली से वाराणसी के लिए ट्रेन", "mujhe delhi se varanasi jaana he", "मुझे दिल्ली से वाराणसी जाना हे"];
+for (const x of xs) { const p = parseLocal(x, "2026-11-28"); console.log(x.padEnd(40), p.from, p.to, p.date ?? "-", p.confirmStation?.code ?? "", p.unknownPlace?.nearest ?? ""); }

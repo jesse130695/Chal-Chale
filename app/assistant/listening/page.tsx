@@ -50,7 +50,11 @@ export default function VoiceListening() {
   const text = `${transcript}${interim ? `${transcript ? " " : ""}${interim}` : ""}`;
   const live = useMemo(() => parseLocal(text, today), [text, today]);
   // chips appear as each detail is understood: what was already said plus what is being said now
-  const chipsTrip = mergeTrip(trip, live);
+  // a new route being said starts a new trip: the last search's date is not shown (it will be asked)
+  const fresh = !pending && Boolean(live.from || live.to) && (live.from !== trip.from || live.to !== trip.to || Boolean(live.from && live.to));
+  const heardNow = Boolean(`${transcript} ${interim}`.trim());
+  // nothing heard yet in this session: no chips from the last search
+  const chipsTrip = !heardNow && !pending ? ({ passengers: 1, quota: "GN" } as typeof trip) : mergeTrip(fresh ? { passengers: 1, quota: trip.quota ?? "GN" } : trip, live);
 
   // After a one-question follow-up is spoken, listen again in the same screen
   const asked = useRef<string | null>(null);

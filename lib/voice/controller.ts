@@ -51,7 +51,7 @@ export async function tapMic(nav: Nav) {
     return micUnavailable(nav, true);
   }
   // the permission popup appears only for a request made inside the tap: ask now, before line 1 is spoken
-  const permission = requestMic();
+  const permission = requestMic(true);
   if (firstLine) {
     // first mic tap of the conversation: screen first, then "Kahan chalna hai?" starts inside this tap;
     // the microphone opens when the line ends (never while the app is speaking)

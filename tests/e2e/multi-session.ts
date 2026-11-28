@@ -94,7 +94,37 @@ const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("
   results.s3_results = await waitResults(end3 - 1);
   results.s3_ms = results.s3_results ? Date.now() - end3 : null;
 
-  // 4 Home in the middle of a session: stops at once
+  // 4 a new route with no date, after a search that had one: asked "Kab jaana hai?" again (no old date reused)
+  await p.waitForTimeout(2500);
+  const asksBefore = (await p.evaluate("(window.__ccNotes || []).filter(function (x) { return x.indexOf('ask_date') >= 0 && x.indexOf('requested') >= 0; }).length")) as number;
+  await say("Delhi se Varanasi jana hai");
+  await say("parso", 1200);
+  await micTap();
+  await p.waitForFunction("window.__m.lastEnd > " + end3, null, { timeout: 15000 }).catch(() => undefined);
+  const end4 = await lastEnd();
+  const asked = await p.waitForFunction("(window.__ccNotes || []).filter(function (x) { return x.indexOf('ask_date') >= 0 && x.indexOf('requested') >= 0; }).length > " + asksBefore, null, { timeout: 6000 }).then(() => true).catch(() => false);
+  results.s4_askedDateAgain = asked;
+  await p.waitForFunction("window.__m.lastEnd > " + end4, null, { timeout: 15000 }).catch(() => undefined);
+  const end4b = await lastEnd();
+  results.s4_results = await waitResults(end4b - 1);
+  results.s4_date = /30 Nov|Mon, 30/.test(await p.locator("main").innerText().catch(() => ""));
+
+  // 5–8 more sessions in a row: every one must hear and answer
+  let prev = end4b;
+  const more: (number | null)[] = [];
+  for (const t of ["Delhi se Jaipur kal", "Delhi se Lucknow kal", "Mumbai se Pune kal", "दिल्ली से आगरा कल"]) {
+    await p.waitForTimeout(2200);
+    await say(t);
+    await micTap();
+    await p.waitForFunction("window.__m.lastEnd > " + prev, null, { timeout: 15000 }).catch(() => undefined);
+    const e = await lastEnd();
+    const ok = e > prev && (await waitResults(e - 1));
+    more.push(ok ? Date.now() - e : null);
+    prev = e;
+  }
+  results.s5to8_ms = more;
+
+  // 9 Home in the middle of a session: stops at once
   await p.waitForTimeout(1500);
   await say("Delhi se Lucknow kal", 300);
   await micTap();
@@ -110,7 +140,7 @@ const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("
   results.recognizerStarts = await p.evaluate("window.__m.starts");
   results.separateMicStreams = await p.evaluate("window.__m.gum");
   results.pageErrors = errs;
-  const pass = results.s1_question && (results.s1_questionMsAfterSpeechEnd as number) <= 1500 && results.s1_results && !results.s1_recoveryShown && results.s2_results && results.s3_results && results.home_stayed && results.home_silent && !errs.length;
+  const pass = results.s1_question && (results.s1_questionMsAfterSpeechEnd as number) <= 1500 && results.s1_results && !results.s1_recoveryShown && results.s2_results && results.s3_results && results.s4_askedDateAgain && results.s4_results && more.every((x) => x !== null) && results.home_stayed && results.home_silent && !errs.length;
   console.log(JSON.stringify({ engine, viewport: `${vw}x${vh}`, flaky, pass: Boolean(pass), ...results }));
   await b.close();
   process.exit(pass ? 0 : 1);

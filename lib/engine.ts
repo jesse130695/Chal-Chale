@@ -24,6 +24,7 @@ export function bindNavigation(nav: Nav, path: string) {
   currentPath = path;
 }
 let busySince = 0;
+let railLimitShown = false;
 let turnStartedAt = 0;
 let haltedAt = 0;
 function go(path: string) {
@@ -34,6 +35,17 @@ function go(path: string) {
 /** A new action by the traveller (tap, mic, chip): its navigation and speech are allowed again. */
 export function markActivity() {
   turnStartedAt = Date.now();
+}
+
+/** The words name a different route than the current trip, and are not an answer to a question. */
+function newRoute(trip: Trip, p: { from?: string; to?: string }, pending: AppState["pending"]) {
+  if (pending) return false;
+  if (!p.from && !p.to) return false;
+  return (Boolean(p.from) && p.from !== trip.from) || (Boolean(p.to) && p.to !== trip.to) || (Boolean(p.from) && Boolean(p.to));
+}
+
+function freshTrip(trip: Trip): Trip {
+  return { passengers: 1, quota: trip.quota ?? "GN" } as Trip;
 }
 
 /** Home: stop whatever is happening right now (turn, speech, queued speech); later results never navigate. */
@@ -521,6 +533,9 @@ export async function handleTurn(input: TurnInput) {
       if (local.confirmStation) local.confirmStation.role = role;
       if (local.unknownPlace) local.unknownPlace.role = role;
     }
+    // a new route said out loud starts a new trip: the date (and class, time) of the last search are not reused,
+    // so "Delhi se Varanasi" is asked "Kab jaana hai?" instead of silently searching the old date
+    if (newRoute(getState().trip, local, pend)) setState({ trip: freshTrip(getState().trip) });
     const localTrip = mergeTrip(getState().trip, local);
     // medium match ("varnan" → Varanasi?): ask once before searching
     if (local.intent === "trip" && local.confirmStation && !localTrip[local.confirmStation.role]) {
@@ -680,7 +695,10 @@ export async function handleTurn(input: TurnInput) {
     }
 
     // trip details (also the fall-through for select/confirm without context)
-    const merged = mergeTrip(getState().trip, u.slots);
+    // the lexicon's reading of the places wins over the model's (the model must not swap Varanasi for Nashik)
+    const slots = { ...u.slots, ...(local.from ? { from: local.from } : {}), ...(local.to ? { to: local.to } : {}) };
+    if (newRoute(getState().trip, slots, getState().pending)) setState({ trip: freshTrip(getState().trip) });
+    const merged = mergeTrip(getState().trip, slots);
     if (u.intent === "trip" || Object.keys(u.slots).length) {
       const changedRoute = merged.from !== getState().trip.from || merged.to !== getState().trip.to || merged.date !== getState().trip.date || merged.classCode !== getState().trip.classCode;
       setState({ trip: { ...merged, trainNumber: changedRoute ? undefined : merged.trainNumber, seatId: changedRoute ? undefined : merged.seatId } });
@@ -810,6 +828,12 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
     source = data.source;
     alternative = data.alternative;
     noData = Boolean(data.noData);
+    const why = (data as { debug?: { railcoreError?: string | null } }).debug?.railcoreError ?? "";
+    if (/^429|DAILY_BUDGET/.test(why) && !railLimitShown) {
+      // tell the traveller once: live train data is used up for today, sample data is shown (searches keep working)
+      railLimitShown = true;
+      addMessage({ role: "assistant", text: "Live train data (Rail Core) has used today's 100 searches. Until midnight IST you'll see labelled sample trains — voice and search keep working as usual.", via: "chat", kind: "text" });
+    }
   } catch (e) {
     setState({ loading: null });
     if (!(e instanceof OfflineError)) return showNoData(t, via, true);

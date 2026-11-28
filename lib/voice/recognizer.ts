@@ -116,8 +116,26 @@ export const IS_IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.te
  * permission popup only for a request that comes from a tap. On iPhone the stream is closed again at once: a
  * microphone stream left open next to speech recognition stops later sessions from hearing anything.
  */
-export async function requestMic(): Promise<"granted" | "denied" | "unsupported"> {
+export async function requestMic(fresh = false): Promise<"granted" | "denied" | "unsupported"> {
   if (!navigator.mediaDevices?.getUserMedia) return IS_IOS ? "granted" : "unsupported";
+  // every mic tap opens a fresh stream (inside the tap, where the browser always allows it); iPhone can leave an
+  // older stream "live" but muted after the app has spoken, and recognition then hears nothing
+  const usable = stream && stream.getAudioTracks().some((t) => t.readyState === "live" && !t.muted);
+  if (fresh || !usable) {
+    const old = stream;
+    try {
+      const next = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      stream = next;
+      if (old && old !== next) old.getTracks().forEach((t) => t.stop());
+      debugNote(fresh ? "microphone ready (fresh for this tap)" : "microphone re-opened");
+      return "granted";
+    } catch (e) {
+      const name = (e as { name?: string }).name;
+      debugNote(`microphone permission: ${name}`);
+      if (usable) return "granted";
+      return name === "NotAllowedError" || name === "SecurityError" ? "denied" : "unsupported";
+    }
+  }
   // one live microphone stream for the whole visit. On iPhone (Safari and Chrome) speech recognition hears
   // nothing unless the page holds a live microphone stream, and a stream asked for again outside a tap may
   // never start: so it is opened once, inside the first mic tap, and kept open.
