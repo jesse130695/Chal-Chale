@@ -90,7 +90,7 @@ export default function VoiceIdle() {
                 style={{ height: g(46, 50), boxShadow: "0 8px 24px rgba(83,65,205,.06)" }}
               >
                 <IconCircle size={28} tone={c.tone}>{c.icon}</IconCircle>
-                <span className="line-clamp-2 min-w-0 flex-1 text-[14.7px] font-semibold leading-[18px] tracking-[-0.01em] text-ink">“{c.text}”</span>
+                <span className="line-clamp-2 min-w-0 flex-1 text-[14.5px] font-semibold leading-[18px] tracking-[-0.018em] text-ink">“{c.text}”</span>
                 <span className="ml-[3px] shrink-0 text-[13px] font-semibold text-purple">Ask</span>
               </button>
             </li>

@@ -56,6 +56,7 @@ export interface Train {
   classes: TrainClass[];
   cateringMeals?: string; // "Breakfast + Lunch"
   source: "Sample data" | "Rail Core";
+  updatedAt?: string; // Rail Core availability timestamp
 }
 
 export interface Traveller {

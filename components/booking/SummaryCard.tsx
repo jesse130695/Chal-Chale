@@ -50,7 +50,7 @@ export function SummaryCard({ m, onSeat, onCatering }: { m: SummaryModel; onSeat
     <section className="rounded-[28px] bg-white px-5 pb-5 pt-[20px]" style={{ boxShadow: "0 14px 36px rgba(83,65,205,.07)" }}>
       <div className="flex items-center gap-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-lav-200 text-purple"><TrainFront size={17} strokeWidth={2} aria-hidden /></span>
-        <h2 className="font-display min-w-0 flex-1 truncate text-[17.3px] font-medium tracking-[-0.025em] text-ink">{t.name}</h2>
+        <h2 className="font-display min-w-0 flex-1 text-[17.3px] font-medium leading-[22px] tracking-[-0.025em] text-ink">{t.name}</h2>
         <span className="shrink-0 rounded-full bg-lav-100 px-2.5 py-[2px] text-[11.3px] font-bold text-purple">#{t.number}</span>
       </div>
       <div className="mt-[7px] flex items-center justify-between gap-2">
@@ -76,7 +76,7 @@ export function SummaryCard({ m, onSeat, onCatering }: { m: SummaryModel; onSeat
               <span className="size-[3px] rounded-full bg-[#4A4E5A]/60" />
               <span className="size-[9px] rounded-full bg-[#4A4E5A]" />
             </div>
-            <p className="mt-[3px] text-[11.7px] leading-[17px] text-ink-2">Non-stop</p>
+            <p className="mt-[3px] text-[11.7px] leading-[17px] text-ink-2">{railCore ? "Direct" : "Non-stop"}</p>
           </div>
           <div className="pt-[15px] text-right">
             <p className="font-display text-[18.5px] font-semibold leading-6 tracking-[-0.02em] text-ink">{time12(t.arrival)}</p>

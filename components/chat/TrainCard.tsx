@@ -51,7 +51,7 @@ export function TrainCard({ r, selected, primary, onSelect }: { r: TrainResult; 
           </h3>
           <p className="mt-[5px] text-[12px] leading-4 tracking-[0.03em] text-ink-2">({t.number})</p>
           <p className="mt-[4px] text-[12.4px] leading-4 text-ink">
-            {t.runsLabel ? `Runs: ${t.runsLabel}` : "Runs: see source"}
+            Runs: {t.runsLabel}
           </p>
         </div>
         <span className={cx("inline-flex h-[22px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-lav-100 px-2.5 text-[11.5px] font-medium", r.badge.kind === "fastest" ? "text-purple" : "text-ink-2")}>
@@ -68,7 +68,7 @@ export function TrainCard({ r, selected, primary, onSelect }: { r: TrainResult; 
             <p className="text-[12px] leading-[15px] text-muted">{station(t.from).name}</p>
           </div>
           <div className="flex min-w-0 flex-1 flex-col items-center px-1 pt-[1px]">
-            <p className="whitespace-nowrap text-[11.5px] leading-[15px] text-ink-2">{night ? "Overnight Sleep" : `${durationShort(r.durationMin)} nonstop`}</p>
+            <p className="whitespace-nowrap text-[11.5px] leading-[15px] text-ink-2">{night ? "Overnight Sleep" : `${durationShort(r.durationMin)} ${t.source === "Rail Core" ? "direct" : "nonstop"}`}</p>
             <div className="mt-[4px] flex w-full max-w-[112px] items-center" aria-hidden>
               <span className={cx("size-[8px] shrink-0 rounded-full", night ? "bg-[#6B6E7A]" : "bg-purple")} />
               <span className="mx-[5px] h-[1.5px] flex-1" style={{ background: night ? "#D4D4DD" : "#C9C7FE" }} />

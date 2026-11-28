@@ -76,12 +76,23 @@ function parseRunningDays(days: RailCoreTrain["running_days"]): number[] {
   return (days as string[]).map((d) => DAY_INDEX[String(d).slice(0, 3).toUpperCase()]).filter((d) => d !== undefined);
 }
 
-function statusOf(text?: string, status?: string): TrainClass["status"] {
+/** "AVAILABLE-0929" → AVL 929; "GNWL13/WL9" → WL 9 (current position); "RAC 12" → RAC 12. null when not bookable. */
+export function statusOf(text?: string, status?: string): TrainClass["status"] | null {
   const t = `${status ?? ""} ${text ?? ""}`.toUpperCase();
-  const n = Number((t.match(/(\d+)/) ?? [])[1] ?? 0);
-  if (t.includes("RAC")) return { kind: "RAC", count: n };
-  if (t.includes("WL") || t.includes("WAIT")) return { kind: "WL", count: n };
-  return { kind: "AVL", count: n };
+  if (/CANCEL|NOT AVAILABLE|REGRET|DEPARTED|NOSEAT|NO SEAT/.test(t)) return null;
+  const last = (re: RegExp) => { const all = [...(text ?? "").toUpperCase().matchAll(re)]; return all.length ? Number(all[all.length - 1][1]) : 0; };
+  if (t.includes("RAC")) return { kind: "RAC", count: last(/RAC\s*(\d+)/g) };
+  if (t.includes("WL") || t.includes("WAIT")) return { kind: "WL", count: last(/WL\s*(\d+)/g) };
+  if (t.includes("AVAIL")) return { kind: "AVL", count: last(/(\d+)/g) };
+  return null;
+}
+
+const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export function runsLabelOf(days: number[]): string {
+  const set = [...new Set(days)].sort();
+  if (set.length === 7) return "Daily";
+  if (set.length === 6) return `Daily except ${DAY_SHORT[[0, 1, 2, 3, 4, 5, 6].find((d) => !set.includes(d))!]}`;
+  return set.map((d) => DAY_SHORT[d]).join(", ");
 }
 
 async function railcoreTrains(trip: Trip): Promise<Train[]> {
@@ -101,13 +112,17 @@ async function railcoreTrains(trip: Trip): Promise<Train[]> {
   const out: Train[] = [];
   for (const t of trains) {
     const classes: TrainClass[] = [];
-    for (const a of t.availability_summary ?? []) {
+    let updatedAt: string | undefined;
+    for (const a of (t.availability_summary ?? []) as (NonNullable<RailCoreTrain["availability_summary"]>[number] & { last_updated_at?: string })[]) {
       if (!a.fare || !CLASS_LABELS[a.class_code]) continue; // only classes with a fare can be shown honestly
+      const st = statusOf(a.text, a.status);
+      if (!st) continue; // cancelled or not bookable
       const [label, longLabel] = CLASS_LABELS[a.class_code];
+      if (a.last_updated_at && (!updatedAt || a.last_updated_at > updatedAt)) updatedAt = a.last_updated_at;
       classes.push({
         code: a.class_code as ClassCode, label, longLabel,
         base: Math.round(a.fare), catering: 0, surcharge: 0, // Rail Core returns a total fare only
-        status: statusOf(a.text, a.status),
+        status: st,
         seats: [{ id: "AUTO", coach: "", number: 0, position: "Auto-allotted" }], // Rail Core does not allocate seats
       });
     }
@@ -115,20 +130,23 @@ async function railcoreTrains(trip: Trip): Promise<Train[]> {
     const depMin = Number(t.departure_time.slice(0, 2)) * 60 + Number(t.departure_time.slice(3, 5));
     const arrMin = Number(t.arrival_time.slice(0, 2)) * 60 + Number(t.arrival_time.slice(3, 5));
     const offset = Math.max(0, Math.round((depMin + t.duration_minutes - arrMin) / 1440));
+    const runsOn = parseRunningDays(t.running_days);
     out.push({
       number: t.train_number,
       name: t.extended_train_name || t.train_name,
       shortName: (t.train_name || t.extended_train_name || "").toUpperCase(),
       spokenName: t.extended_train_name || t.train_name,
-      runsOn: parseRunningDays(t.running_days),
-      runsLabel: "",
+      runsOn,
+      runsLabel: runsLabelOf(runsOn),
+      updatedAt,
       from: STATIONS.some((s) => s.code === t.from_station_code) ? t.from_station_code : trip.from!,
       to: STATIONS.some((s) => s.code === t.to_station_code) ? t.to_station_code : trip.to!,
       departure: t.departure_time.slice(0, 5),
       arrival: t.arrival_time.slice(0, 5),
       arrivalDayOffset: offset,
       platform: "",
-      primaryClass: classes[0].code,
+      // shown when no class is asked for: the everyday class first (CC on chair-car trains, 3A on sleepers)
+      primaryClass: (["CC", "3A", "2A", "SL", "EC", "1A"] as ClassCode[]).find((c) => classes.some((x) => x.code === c)) ?? classes[0].code,
       classes,
       source: "Rail Core",
     });

@@ -10,7 +10,7 @@ import { AssistantBubble, AssistantRow, UserBubble } from "@/components/chat/Bub
 import { VoiceBrief } from "@/components/chat/VoiceBrief";
 import { TrainCard } from "@/components/chat/TrainCard";
 import { compareFares, confirmBooking, ensureGreeting, foodOptions, handleTurn, offerNormalSearch, runSearch, saveSession, selectTrain, tatkalReply } from "@/lib/engine";
-import { addDays, durationLabel, rupees, shortDate, todayIST } from "@/lib/format";
+import { addDays, clockTime, durationLabel, rupees, shortDate, todayIST } from "@/lib/format";
 import { station } from "@/lib/sample-data";
 import { getState, setState, useApp } from "@/lib/store";
 import { classOf, type TrainResult } from "@/lib/trains";
@@ -239,7 +239,11 @@ function Message({ m, isLatestResults, showDateChips, results, selected, showMor
                 </AssistantRow>
               )}
               <AssistantRow avatar={false}>
-                <p className="px-1 text-[12px] leading-4 text-muted">Source: {list[0].train.source}. Times, fares and seats are illustrative, not live railway data.</p>
+                <p className="px-1 text-[12px] leading-4 text-muted">
+                  {list[0].train.source === "Rail Core"
+                    ? `Source: Rail Core${list[0].train.updatedAt ? `, updated ${clockTime(list[0].train.updatedAt)}` : ""}. Availability and fares can change. Booking here is a demo only.`
+                    : "Source: Sample data. Times, fares and seats are illustrative, not live railway data."}
+                </p>
               </AssistantRow>
             </>
           )}

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseAdmin, validSessionId } from "@/lib/server/supabase";
-import { sampleTrains } from "@/lib/server/train-source";
+import { sampleTrains, trainsFor } from "@/lib/server/train-source";
 import { rowToBooking, type BookingRow } from "@/lib/server/bookings";
 import { classOf, fareFor, runsOnDate } from "@/lib/trains";
 import { todayIST } from "@/lib/format";
@@ -23,7 +23,10 @@ export async function POST(req: NextRequest) {
   try {
     let train: Train | undefined;
     if (b.source === "Rail Core" && b.train) {
-      train = { ...b.train, source: "Rail Core" }; // Rail Core results are not stored; the shown record is saved as shown
+      // re-check with Rail Core: the fare and class come from the provider, not from the browser
+      const fresh = await trainsFor({ from: b.train.from, to: b.train.to, date: b.date, passengers: 1, quota: "GN" });
+      train = fresh.trains.find((t) => t.number === b.trainNumber && t.source === "Rail Core");
+      if (!train) return NextResponse.json({ error: "train no longer listed by Rail Core" }, { status: 409 });
     } else {
       train = (await sampleTrains()).find((t) => t.number === b.trainNumber);
     }

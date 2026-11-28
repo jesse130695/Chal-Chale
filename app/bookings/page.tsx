@@ -55,7 +55,7 @@ export default function Bookings() {
                 <Link href={`/bookings/${b.reference}`} className="press block rounded-[24px] bg-white px-4 pb-4 pt-4" style={{ boxShadow: "0 12px 32px rgba(83,65,205,.07)" }}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-display truncate text-[17px] font-semibold tracking-[-0.02em] text-ink">{b.train.name}</p>
+                      <p className="font-display text-[17px] font-semibold leading-[22px] tracking-[-0.02em] text-ink">{b.train.name}</p>
                       <p className="text-[13px] text-ink-2">#{b.train.number}</p>
                     </div>
                     <span className="shrink-0 rounded-full bg-pink-100 px-2.5 py-[3px] text-[12px] font-semibold text-ink">Demo booking</span>
