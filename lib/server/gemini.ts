@@ -163,3 +163,22 @@ function ttsRequest(text: string) {
     cache: "no-store",
   });
 }
+
+/** iPhone listening: transcribe a short WAV clip. Hindi words in Devanagari, English words in Latin, nothing else. */
+export async function transcribeWithGemini(wavBase64: string, lang: "hi-IN" | "en-IN"): Promise<string> {
+  const prompt = `Transcribe exactly what the speaker says in this short clip (an Indian traveller talking to a train app; ${lang === "hi-IN" ? "usually Hindi or Hinglish" : "usually Indian English"}). Write Hindi words in Devanagari and English words in Latin letters, as spoken. Indian city and station names must be spelled correctly. Output only the words said, no quotes or notes. If there is no speech, output nothing.`;
+  const body = {
+    contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: wavBase64 } }] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 120, thinkingConfig: { thinkingLevel: "minimal" } },
+  };
+  const res = await fetch(`${API}/models/${TEXT_MODEL()}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key() },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(6000),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`gemini ${res.status}`);
+  const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+  return (data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "").replace(/^["'“]|["'”]$/g, "").trim();
+}

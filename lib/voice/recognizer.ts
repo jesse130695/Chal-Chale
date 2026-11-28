@@ -1,5 +1,6 @@
 "use client";
 
+import { CloudRec, unlockCloudAudio } from "./cloud-rec";
 import { debugNote } from "../debug";
 
 // Speech input: the browser's SpeechRecognition (Hindi and English) plus a Web Audio AnalyserNode on the same
@@ -154,22 +155,13 @@ export const IS_IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.te
 /** iPhone: start the recognizer inside the tap itself (only a tap may start it) and keep it open; the listen that
  *  follows the spoken line attaches to it, so nothing has to start outside a tap. */
 export function primeRecognizer(lang: string) {
-  if (!IS_IOS || typeof window === "undefined") return;
-  const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
-  const C = w.SpeechRecognition || w.webkitSpeechRecognition;
-  if (!C) return;
-  unpark(true);
-  const r = new C();
-  r.lang = lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 5;
-  try { r.start(); } catch { return; }
-  park(r, lang);
-  if (parked) parked.primed = true; // words said over line 1 still count (the echo filter drops line 1 itself)
-  tapPending = false;
-  debugNote("microphone started in the tap");
+  void lang; // iPhone now records from the open mic stream (cloud-rec.ts)
+
 }
 let tapPending = false; // a tap just happened: start a brand-new recognizer (allowed inside a tap)
 export async function requestMic(fresh = false): Promise<"granted" | "denied" | "unsupported"> {
   if (fresh) tapPending = true;
+  if (fresh && IS_IOS) unlockCloudAudio(); // inside the tap: the audio context for iPhone listening
   if (!navigator.mediaDevices?.getUserMedia) return IS_IOS ? "granted" : "unsupported";
   // every mic tap opens a fresh stream (inside the tap, where the browser always allows it); iPhone can leave an
   // older stream "live" but muted after the app has spoken, and recognition then hears nothing
@@ -285,9 +277,14 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
     setTimeout(() => { if (gen === generation && !ended && !paused) spawn(); }, 180);
   };
   const spawn = () => {
-    const reuse = IS_IOS && !tapPending && parked && parked.lang === lang ? unpark(false) : (unpark(true), null);
+    unpark(true);
+    const reuse = null as null | { r: Rec; primed?: boolean; openFinal: boolean; seen: number; openText: string };
     tapPending = false;
-    const r = reuse ? reuse.r : new Ctor();
+    const r: Rec = reuse ? reuse.r : IS_IOS && stream ? (new CloudRec(stream) as unknown as Rec) : new Ctor();
+    if (r instanceof CloudRec) {
+      (r as CloudRec).onlevel = (l) => h.onLevel(paused ? 0 : l);
+      (r as CloudRec).onspeech = (on) => { if (on) { clearTimers(); } else h.onQuiet?.(true); };
+    }
     // results from before this listen (the app's own voice) are ignored; if the last one was still open, only the
     // words added to it after this moment count
     const old = reuse && !reuse.primed;
@@ -326,6 +323,7 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
       } catch { altTexts = []; }
       wordLevel(h);
       h.onInterim(finalText, interimText);
+      if (r instanceof CloudRec) { finish(); return; } // one complete utterance: no extra pause needed
       armEndpoint();
     };
     // shown in the ?debug=1 log: does the recognizer receive sound at all?
@@ -372,12 +370,13 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
 /** Stop the recognizer now and deliver the words heard so far (end of speech detected by the app). */
 function finishNow() {
   clearTimers();
+  // iPhone recorder: stop recording and let it deliver the transcribed words (onresult → finish)
+  if (rec instanceof CloudRec) { (rec as CloudRec).stop(); return; }
   const r = rec;
   rec = null;
   if (r) {
     r.onend = null; r.onresult = null; r.onerror = null;
-    if (IS_IOS && currentLang) park(r, currentLang);
-    else try { r.abort(); } catch { /* ignore */ }
+    try { r.abort(); } catch { /* ignore */ }
   }
   finish();
 }
@@ -431,17 +430,11 @@ export function clearTranscript() {
 /** keepMic: on iPhone the running recognizer is kept open (parked) for the next listen instead of being ended,
  *  because a new one cannot be started outside a tap. Home and leaving pass false. */
 export function cancelListening(keepMic = false) {
-  if (!(keepMic && IS_IOS)) unpark(true);
+  void keepMic; unpark(true);
   if (!ended) lastEndAt = Date.now();
   ended = true;
   clearTimers();
   generation += 1;
-  if (keepMic && IS_IOS && rec && currentLang) {
-    const r = rec; rec = null;
-    park(r, currentLang);
-    stopAll(true);
-    return;
-  }
   stopAll(true);
 }
 
