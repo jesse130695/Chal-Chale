@@ -8,6 +8,7 @@ import { detectLang, mergeTrip, parseLocal, tripAfter } from "../nlu-local";
 import { getState, setState } from "../store";
 import { onBeforeSpeak, stopSpeaking, unlockAudio } from "./player";
 import {
+  IS_IOS,
   primeRecognizer,
   cancelListening, clearTranscript, doneListening, isListening, isPaused, pauseListening, recognitionSupported, requestMic, resumeListening, startListening,
 } from "./recognizer";
@@ -83,14 +84,20 @@ function markFirstLineCall() {
 /** The app's own recent reply coming back through the microphone is never treated as the traveller's words. */
 function isEcho(text: string): boolean {
   const norm = (x: string) => x.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
+  // iPhone records only while the app is silent (cloud-rec.ts), so nothing it hears can be the app's own voice;
+  // a traveller repeating a route the app just said ("Delhi se Jaipur kal") must never be thrown away
+  if (IS_IOS) return false;
   const heard = norm(text);
-  if (heard.length < 2) return false;
-  const since = Date.now() - 60_000;
+  if (heard.length < 4) return false;
+  const since = Date.now() - 8_000; // only a line spoken just now can echo
+  // the traveller's own last words are not an echo even when the app repeated them
+  const lastUser = [...getState().messages].reverse().find((m) => m.role === "user");
+  if (lastUser && norm(lastUser.text).join(" ") === heard.join(" ")) return false;
   const recent = getState().messages.filter((m) => m.role === "assistant" && Date.parse(m.at) >= since);
   return recent.some((m) => {
     const said = new Set(norm(m.text));
     const overlap = heard.filter((w) => said.has(w)).length / heard.length;
-    return overlap >= 0.7;
+    return overlap >= 0.85;
   });
 }
 
