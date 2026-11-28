@@ -50,6 +50,8 @@ export async function tapMic(nav: Nav) {
     setState({ micPermission: "unsupported", voice: "mic-denied", mode: "chat" });
     return micUnavailable(nav, true);
   }
+  // the permission popup appears only for a request made inside the tap: ask now, before line 1 is spoken
+  const permission = requestMic();
   if (firstLine) {
     // first mic tap of the conversation: screen first, then "Kahan chalna hai?" starts inside this tap;
     // the microphone opens when the line ends (never while the app is speaking)
@@ -59,7 +61,7 @@ export async function tapMic(nav: Nav) {
     markFirstLineCall();
     await say("first_mic", {}, { via: "voice", lang, immediate: true });
   }
-  const perm = await requestMic();
+  const perm = await permission;
   logEvent("mic_permission_result", { result: perm });
   if (perm !== "granted") {
     setState({ micPermission: perm === "denied" ? "denied" : "unsupported", voice: "mic-denied", mode: "chat" });

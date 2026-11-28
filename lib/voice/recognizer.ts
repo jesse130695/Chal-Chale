@@ -110,17 +110,37 @@ export async function checkPermission(): Promise<"granted" | "denied" | "prompt"
 /** iPhone and iPad (Safari and Chrome are both WebKit there). */
 export const IS_IOS = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints ?? 0) > 1));
 
+let iosMicGranted = false;
+
+/**
+ * Asks for the microphone. Call it synchronously inside the mic tap (before any await): the browser shows its
+ * permission popup only for a request that comes from a tap. On iPhone the stream is closed again at once: a
+ * microphone stream left open next to speech recognition stops later sessions from hearing anything.
+ */
 export async function requestMic(): Promise<"granted" | "denied" | "unsupported"> {
-  // iPhone: a separate microphone stream next to speech recognition stops the second session from hearing
-  // anything. The recognizer asks for the microphone itself; the level comes from the words instead.
-  if (IS_IOS) return "granted";
-  if (!navigator.mediaDevices?.getUserMedia) return "unsupported";
-  if (stream) return "granted"; // keep one stream for the visit
+  if (IS_IOS && iosMicGranted) return "granted";
+  if (!navigator.mediaDevices?.getUserMedia) return IS_IOS ? "granted" : "unsupported";
+  if (!IS_IOS && stream) return "granted";
+  if (IS_IOS) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach((t) => t.stop()); // permission only; recognition opens the microphone itself
+      iosMicGranted = true;
+      debugNote("microphone allowed");
+      return "granted";
+    } catch (e) {
+      const name = (e as { name?: string }).name;
+      debugNote(`microphone permission: ${name}`);
+      return name === "NotAllowedError" || name === "SecurityError" ? "denied" : "unsupported";
+    }
+  }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    debugNote("microphone allowed");
     return "granted";
   } catch (e) {
     const name = (e as { name?: string }).name;
+    debugNote(`microphone permission: ${name}`);
     return name === "NotAllowedError" || name === "SecurityError" ? "denied" : "unsupported";
   }
 }
