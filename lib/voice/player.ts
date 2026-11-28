@@ -2,28 +2,45 @@
 
 // Speech output.
 // - Free tier: Gemini's voice (Sulafat) only for the fixed phrase lines, generated once and cached; every line with
-//   trip details uses the browser voice (soft female hi-IN / en-IN where the device has one, normal speed).
-// - iPhone: audio is unlocked inside the user's tap (Web Audio resumed, an <audio playsinline> element primed with
-//   silence, speechSynthesis primed with a silent utterance). Gemini clips play through that <audio> element.
-// - Listening always stops before the app speaks, so the app never transcribes its own voice.
-// - Every playback has a time limit, so a blocked sound can never stall the flow; any failure falls back to the
-//   browser voice silently, with no error on screen.
+//   trip details uses the browser voice (a soft female hi-IN / en-IN voice where the device has one, normal speed).
+// - iPhone (Safari and Chrome, both WebKit): sound is allowed only from a real tap (click / touchend; a touchstart or
+//   pointerdown does not count). Inside the tap the app plays the ONE shared <audio playsinline> element and speaks
+//   with speechSynthesis, which unlocks both for the rest of the visit. Every Gemini line reuses that same element.
+// - No Web Audio routing for playback: iOS can silence an element routed through an AudioContext.
+// - The first line can start synchronously inside the tap (speak() calls play() / speechSynthesis.speak() before any
+//   await when the clip is already loaded, or for the browser voice).
+// - Gemini audio not ready within 1.5 s, or play() rejected or not started within 1.5 s → the same line at once with
+//   the browser voice. Never silent unless the device has no voice at all (logged).
+// - Listening always stops before the app speaks (onBeforeSpeak), so the app never transcribes its own voice.
+// - Every step is written to the ?debug=1 panel.
 
 import type { ReplyLang } from "../types";
 import { logEvent } from "../events";
-import { debugMark, debugSet } from "../debug";
+import { debugMark, debugNote, debugSet } from "../debug";
 import { PHRASES, type PhraseId } from "./phrases";
 
 type LevelFn = (level: number) => void;
+type Result = "gemini" | "fallback" | "stopped" | "failed";
 
-let ctx: AudioContext | null = null;
+interface Current {
+  id: number;
+  abort?: AbortController;
+  utterance?: SpeechSynthesisUtterance;
+  levelTimer?: ReturnType<typeof setInterval>;
+  finish?: () => void; // resolves the line's wait (stop or end)
+}
+
 let audioEl: HTMLAudioElement | null = null;
-let elSource: MediaElementAudioSourceNode | null = null;
-let analyser: AnalyserNode | null = null;
-let unlocked = false;
-let current: { abort?: AbortController; utterance?: SpeechSynthesisUtterance; raf?: number; resolve?: () => void; url?: string } | null = null;
+let current: Current | null = null;
+let seq = 0;
 let levelListener: LevelFn | null = null;
 let beforeSpeak: (() => void) | null = null;
+let synthUnlocked = false;
+let lastCancelAt = 0;
+const clips = new Map<string, string>(); // `${text}|${lang}` → blob URL of a cached Gemini clip
+
+export const GEMINI_WAIT_MS = 1500;
+export const PLAY_START_MS = 1500;
 
 export function onOutputLevel(fn: LevelFn | null) {
   levelListener = fn;
@@ -34,238 +51,108 @@ export function onBeforeSpeak(fn: (() => void) | null) {
   beforeSpeak = fn;
 }
 
-const SILENT_WAV = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+const log = (s: string) => debugNote(s);
+const errText = (e: unknown) => {
+  const x = e as { name?: string; message?: string };
+  return `${x?.name ?? "Error"}${x?.message ? `: ${x.message}` : ""}`.slice(0, 90);
+};
 
-function audioContext(): AudioContext | null {
-  try {
-    if (!ctx) ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-    return ctx;
-  } catch {
-    return null;
-  }
+/** 0.1 s of real silence (a zero-length clip does not count as playback on iOS). */
+let silentUrl: string | null = null;
+function silentWav(): string {
+  if (silentUrl) return silentUrl;
+  const rate = 8000, n = 800;
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  let bin = "";
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  silentUrl = `data:audio/wav;base64,${btoa(bin)}`;
+  return silentUrl;
 }
 
-/** Call synchronously inside a tap (mic, chip, first tap anywhere) so iOS allows audio for the rest of the visit. */
-export function unlockAudio() {
+/** The one shared audio element (created once, kept in the page so iOS keeps its unlock). */
+function element(): HTMLAudioElement | null {
+  if (typeof document === "undefined") return null;
+  if (audioEl) return audioEl;
+  const el = document.createElement("audio");
+  el.setAttribute("playsinline", "");
+  el.setAttribute("webkit-playsinline", "");
+  el.preload = "auto";
+  el.style.display = "none";
+  document.body.appendChild(el);
+  audioEl = el;
+  return el;
+}
+
+/**
+ * Call synchronously inside a tap (click / touchend handler). Plays the shared <audio> element and speaks a short
+ * silent utterance, so both stay unlocked for the session. Skips the element when a line is about to play on it.
+ */
+export function unlockAudio(opts: { skipElement?: boolean; skipSynth?: boolean } = {}) {
   if (typeof window === "undefined") return;
-  try {
-    const c = audioContext();
-    if (c && c.state !== "running") void c.resume();
-  } catch { /* ignore */ }
-  try {
-    if (!audioEl) {
-      audioEl = new Audio();
-      audioEl.setAttribute("playsinline", "");
-      audioEl.setAttribute("webkit-playsinline", "");
-      audioEl.preload = "auto";
-    }
-    if (!unlocked) {
-      audioEl.src = SILENT_WAV;
-      void audioEl.play().catch(() => undefined);
-    }
-  } catch { /* ignore */ }
-  try {
-    if (!unlocked && window.speechSynthesis) {
-      const u = new SpeechSynthesisUtterance(" ");
-      u.volume = 0;
-      window.speechSynthesis.speak(u);
-    }
-  } catch { /* ignore */ }
-  unlocked = true;
-  debugSet("audioUnlocked", true);
-}
-
-export function audioUnlocked() {
-  return unlocked;
-}
-
-export interface SpeakOptions {
-  text: string; // words only (may contain <short pause> tags)
-  lang: ReplyLang;
-  phraseId?: string;
-  rate: number; // Gemini clips: 0.85 | 1 | 1.15; the browser voice always speaks at normal speed
-  timeoutMs?: number;
-}
-
-/** Stop any speech now (mic, pause, done). Resolves the pending speak() promise. */
-export function stopSpeaking(reason: "mic" | "pause" | "done" | "navigate" = "mic") {
-  if (!current) return;
-  const c = current;
-  current = null;
-  try { c.abort?.abort(); } catch { /* ignore */ }
-  try { if (audioEl) { audioEl.pause(); audioEl.removeAttribute("src"); audioEl.load(); } } catch { /* ignore */ }
-  if (c.utterance && typeof window !== "undefined" && window.speechSynthesis) window.speechSynthesis.cancel();
-  if (c.raf) cancelAnimationFrame(c.raf);
-  if (c.url) URL.revokeObjectURL(c.url);
-  levelListener?.(0);
-  logEvent("speech_interrupted", { reason });
-  c.resolve?.();
-}
-
-export function isSpeaking() {
-  return current !== null;
-}
-
-/** Duration in seconds of the last Gemini clip (for the voice brief pill). */
-export let lastDurationSec: number | null = null;
-
-/** Resolve after `ms` at most, whatever happens (never let a blocked sound stall the flow). */
-function withLimit(p: Promise<void>, ms: number): Promise<void> {
-  return Promise.race([p, new Promise<void>((r) => setTimeout(r, ms))]);
-}
-
-export async function speak(opts: SpeakOptions): Promise<"gemini" | "fallback" | "stopped" | "failed"> {
-  beforeSpeak?.(); // never record while speaking
-  stopSpeaking("mic");
-  const abort = new AbortController();
-  const me: NonNullable<typeof current> = { abort };
-  current = me;
-  const chars = opts.text.replace(/<[^>]+>/g, "").length;
-  logEvent("tts_requested", { chars, phraseId: opts.phraseId ?? null });
-
-  // Gemini only for cached fixed lines; trip-specific lines never spend the free-tier quota
-  const useGemini = Boolean(opts.phraseId && (PHRASES as Record<string, { fixed: boolean }>)[opts.phraseId as PhraseId]?.fixed);
-  let wav: Blob | null = null;
-  if (useGemini) {
+  const el = element();
+  if (el && !opts.skipElement && !current) {
     try {
-      const timer = setTimeout(() => abort.abort(), opts.timeoutMs ?? 2500);
-      const res = await fetch("/api/speak", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: opts.text, language: opts.lang, phraseId: opts.phraseId }),
-        signal: abort.signal,
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        if (res.headers.get("x-tts-cache") === "hit") logEvent("tts_cache_hit", { chars });
-        wav = await res.blob();
-      }
-    } catch {
-      wav = null;
+      el.muted = false;
+      el.src = silentWav();
+      const p = el.play();
+      p.then(
+        () => { debugSet("audioUnlocked", "yes (audio element played in the tap)"); },
+        (e) => {
+          if ((e as { name?: string }).name === "AbortError") return; // a spoken line took over the element: fine
+          debugSet("audioUnlocked", `no: ${errText(e)}`);
+          log(`unlock play() rejected: ${errText(e)}`);
+        },
+      );
+    } catch (e) {
+      log(`unlock play() threw: ${errText(e)}`);
     }
   }
-  if (current !== me) return "stopped";
-
-  if (wav && audioEl) {
-    const played = await playElement(me, wav, opts.rate);
-    if (played === "stopped") return "stopped";
-    if (played === "ok") {
-      if (current === me) current = null;
-      logEvent("tts_played", { chars, engine: "gemini" });
-      debugSet("lastVoice", "Gemini");
-      return "gemini";
+  const synth = window.speechSynthesis;
+  if (synth && !synthUnlocked && !opts.skipSynth) {
+    try {
+      const u = new SpeechSynthesisUtterance("ok");
+      u.volume = 0;
+      u.rate = 1.6;
+      synth.speak(u);
+      synthUnlocked = true;
+      log("browser voice primed in the tap");
+    } catch (e) {
+      log(`browser voice prime failed: ${errText(e)}`);
     }
-    // could not play (blocked or failed): browser voice instead, silently
   }
-
-  return speakBrowser(me, opts, chars, useGemini);
+  refreshVoices();
 }
 
-/** Gemini clip through the <audio playsinline> element; output level through Web Audio when it is running. */
-async function playElement(me: NonNullable<typeof current>, wav: Blob, rate: number): Promise<"ok" | "failed" | "stopped"> {
-  const el = audioEl!;
-  const url = URL.createObjectURL(wav);
-  me.url = url;
+// ---------------------------------------------------------------- browser voices
+
+let voices: SpeechSynthesisVoice[] = [];
+function refreshVoices() {
   try {
-    el.src = url;
-    el.playbackRate = rate;
-    const c = audioContext();
-    if (c && c.state === "running" && !elSource) {
-      try {
-        elSource = c.createMediaElementSource(el);
-        analyser = c.createAnalyser();
-        analyser.fftSize = 512;
-        elSource.connect(analyser);
-        analyser.connect(c.destination);
-      } catch { elSource = null; analyser = null; }
+    const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+    if (!synth) return;
+    const v = synth.getVoices();
+    if (v.length) voices = v;
+    // iOS WebKit: SpeechSynthesis may not be an EventTarget, so use the property
+    if (!(synth as unknown as { __ccBound?: boolean }).__ccBound) {
+      (synth as unknown as { __ccBound?: boolean }).__ccBound = true;
+      synth.onvoiceschanged = () => { const nv = synth.getVoices(); if (nv.length) voices = nv; };
     }
-    const ended = new Promise<void>((resolve) => {
-      me.resolve = resolve;
-      el.onended = () => resolve();
-      el.onerror = () => resolve();
-    });
-    await el.play();
-    lastDurationSec = Number.isFinite(el.duration) ? el.duration / rate : null;
-    if (analyser) {
-      const data = new Uint8Array(analyser.fftSize);
-      const a = analyser;
-      const tick = () => {
-        a.getByteTimeDomainData(data);
-        let sum = 0;
-        for (let i = 0; i < data.length; i++) { const v = (data[i] - 128) / 128; sum += v * v; }
-        levelListener?.(Math.min(1, Math.sqrt(sum / data.length) * 3.2));
-        me.raf = requestAnimationFrame(tick);
-      };
-      tick();
-    }
-    const limit = ((lastDurationSec ?? 6) + 1.5) * 1000;
-    await withLimit(ended, limit);
-    if (me.raf) cancelAnimationFrame(me.raf);
-    levelListener?.(0);
-    URL.revokeObjectURL(url);
-    return current === me ? "ok" : "stopped";
-  } catch {
-    URL.revokeObjectURL(url);
-    return current === me ? "failed" : "stopped";
-  }
+  } catch { /* no voice list */ }
 }
-
-async function speakBrowser(me: NonNullable<typeof current>, opts: SpeakOptions, chars: number, wasGemini: boolean): Promise<"fallback" | "stopped" | "failed"> {
-  if (typeof window === "undefined" || !window.speechSynthesis) {
-    if (current === me) current = null;
-    return "failed";
-  }
-  if (wasGemini) logEvent("tts_fallback", { chars });
-  const plain = opts.text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-  const u = new SpeechSynthesisUtterance(plain);
-  u.lang = opts.lang === "english" ? "en-IN" : "hi-IN";
-  u.rate = 1.0;
-  u.pitch = 1.0;
-  const voice = await pickVoice(u.lang as "hi-IN" | "en-IN");
-  if (current !== me) return "stopped";
-  if (voice) {
-    u.voice = voice;
-    u.lang = voice.lang;
-  }
-  me.utterance = u;
-  lastDurationSec = null;
-  debugSet("lastVoice", voice ? `Browser (${voice.name})` : "Browser (default voice)");
-  const done = new Promise<void>((resolve) => {
-    me.resolve = resolve;
-    u.onend = () => resolve();
-    u.onerror = () => resolve();
-    // no real output level is available from speechSynthesis, so the orb uses its idle look with gentle motion
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(u);
-  });
-  // iOS sometimes never fires onend: about 90 ms a character plus 2 s at most
-  await withLimit(done, chars * 90 + 2000);
-  if (current === me) {
-    current = null;
-    logEvent("tts_played", { chars, engine: "browser" });
-    debugMark("spoke");
-    return "fallback";
-  }
-  return "stopped";
-}
+if (typeof window !== "undefined") refreshVoices();
 
 // Known female voices on Android, Chrome, Windows, macOS and iOS; known male voices are avoided.
 const FEMALE = /female|woman|swara|kalpana|lekha|veena|isha|neerja|heera|aditi|raveena|priya|kavya|ananya|shruti|google हिन्दी|google hindi|hi-in-x-hia|hi-in-x-hic|en-in-x-ena|en-in-x-enc|samantha|karen|moira|tessa|zira|aria|jenny|sonia/i;
 const MALE = /\bmale\b|madhur|hemant|prabhat|rishi|ravi|aaditya|kunal|arjun|hi-in-x-hid|hi-in-x-hie|en-in-x-end|en-in-x-ene|daniel|alex|fred|david|mark|guy|ryan/i;
 
-function voicesReady(): Promise<SpeechSynthesisVoice[]> {
-  const now = window.speechSynthesis.getVoices();
-  if (now.length) return Promise.resolve(now);
-  return new Promise((resolve) => {
-    const done = () => resolve(window.speechSynthesis.getVoices());
-    window.speechSynthesis.addEventListener("voiceschanged", done, { once: true });
-    setTimeout(done, 400);
-  });
-}
-
 /** Best soft female voice for the language: same locale first, then the other Indian locale, never a known male voice. */
-export async function pickVoice(lang: "hi-IN" | "en-IN"): Promise<SpeechSynthesisVoice | null> {
-  const voices = await voicesReady();
+export function pickVoiceSync(lang: "hi-IN" | "en-IN", list: SpeechSynthesisVoice[] = voices): SpeechSynthesisVoice | null {
   const norm = (v: SpeechSynthesisVoice) => v.lang.replace("_", "-").toLowerCase();
   const other = lang === "hi-IN" ? "en-in" : "hi-in";
   const score = (v: SpeechSynthesisVoice) => {
@@ -279,6 +166,270 @@ export async function pickVoice(lang: "hi-IN" | "en-IN"): Promise<SpeechSynthesi
     if (v.localService) sc += 1;
     return sc;
   };
-  const ranked = voices.map((v) => ({ v, sc: score(v) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc);
+  const ranked = list.map((v) => ({ v, sc: score(v) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc);
   return ranked[0]?.v ?? null;
+}
+
+/** Same choice, after waiting briefly for the voice list (tests and the first visit). */
+export async function pickVoice(lang: "hi-IN" | "en-IN"): Promise<SpeechSynthesisVoice | null> {
+  refreshVoices();
+  if (!voices.length) await new Promise((r) => setTimeout(r, 300));
+  refreshVoices();
+  return pickVoiceSync(lang);
+}
+
+// ---------------------------------------------------------------- Gemini clips
+
+const clipKey = (text: string, lang: ReplyLang) => `${lang}|${text}`;
+
+/** Fetch a cached Gemini clip ahead of time (cache only: never spends the daily quota), so it can start in a tap. */
+export async function preloadClip(phraseId: PhraseId, text: string, lang: ReplyLang) {
+  const key = clipKey(text, lang);
+  if (clips.has(key)) return;
+  try {
+    const res = await fetch("/api/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, language: lang, phraseId, cacheOnly: true }),
+    });
+    if (res.status === 200) {
+      clips.set(key, URL.createObjectURL(await res.blob()));
+      log(`preloaded Gemini line "${phraseId}" (${lang})`);
+    }
+  } catch { /* the line will be fetched or spoken by the browser voice */ }
+}
+
+export function hasClip(text: string, lang: ReplyLang) {
+  return clips.has(clipKey(text, lang));
+}
+
+async function fetchClip(opts: SpeakOptions, me: Current): Promise<string | null> {
+  const key = clipKey(opts.text, opts.lang);
+  const ready = clips.get(key);
+  if (ready) return ready;
+  const t0 = Date.now();
+  const abort = new AbortController();
+  me.abort = abort;
+  const timer = setTimeout(() => abort.abort(), GEMINI_WAIT_MS);
+  try {
+    const res = await fetch("/api/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: opts.text, language: opts.lang, phraseId: opts.phraseId }),
+      signal: abort.signal,
+    });
+    if (!res.ok) {
+      log(`Gemini "${opts.phraseId}": HTTP ${res.status} (${Date.now() - t0} ms)`);
+      return null;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    clips.set(key, url);
+    log(`Gemini "${opts.phraseId}": ${res.headers.get("x-tts-cache") === "hit" ? "cached clip" : "new clip"} in ${Date.now() - t0} ms`);
+    if (res.headers.get("x-tts-cache") === "hit") logEvent("tts_cache_hit", {});
+    return url;
+  } catch (e) {
+    log(`Gemini "${opts.phraseId}": ${abort.signal.aborted ? `not ready in ${GEMINI_WAIT_MS} ms` : errText(e)}`);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------- speaking
+
+export interface SpeakOptions {
+  text: string; // words only (may contain <short pause> tags)
+  lang: ReplyLang;
+  phraseId?: string;
+  rate: number; // Gemini clips: 0.85 | 1 | 1.15; the browser voice always speaks at normal speed
+  immediate?: boolean; // start now, inside the current tap: the loaded Gemini clip, else the browser voice (no fetch)
+}
+
+/** Stop any speech now (mic, pause, done). Resolves the pending speak() promise. */
+export function stopSpeaking(reason: "mic" | "pause" | "done" | "navigate" = "mic") {
+  if (!current) return;
+  const c = current;
+  current = null;
+  try { c.abort?.abort(); } catch { /* ignore */ }
+  try { if (audioEl && !audioEl.paused) audioEl.pause(); } catch { /* ignore */ }
+  try { if (c.utterance && window.speechSynthesis) { window.speechSynthesis.cancel(); lastCancelAt = Date.now(); } } catch { /* ignore */ }
+  if (c.levelTimer) clearInterval(c.levelTimer);
+  levelListener?.(0);
+  logEvent("speech_interrupted", { reason });
+  c.finish?.();
+}
+
+export function isSpeaking() {
+  return current !== null;
+}
+
+/** Duration in seconds of the last Gemini clip (for the voice brief pill). */
+export let lastDurationSec: number | null = null;
+
+const isFixed = (id?: string) => Boolean(id && (PHRASES as Record<string, { fixed: boolean }>)[id as PhraseId]?.fixed);
+
+/**
+ * Speak one line. When called synchronously inside a tap, the sound starts inside that tap: play() on the shared
+ * element when the Gemini clip is already loaded, otherwise speechSynthesis.speak() — both before any await.
+ */
+export function speak(opts: SpeakOptions): Promise<Result> {
+  beforeSpeak?.(); // never record while speaking
+  stopSpeaking("mic");
+  const me: Current = { id: ++seq };
+  current = me;
+  const chars = opts.text.replace(/<[^>]+>/g, "").length;
+  logEvent("tts_requested", { chars, phraseId: opts.phraseId ?? null });
+  log(`line "${opts.phraseId ?? "text"}" (${opts.lang}) requested`);
+
+  if (isFixed(opts.phraseId)) {
+    const ready = clips.get(clipKey(opts.text, opts.lang));
+    if (ready) return playClip(me, ready, opts, chars); // synchronous play() call
+    if (opts.immediate) return speakBrowser(me, opts, chars, "clip not loaded yet; speaking inside the tap");
+    return fetchClip(opts, me).then((url) => {
+      if (current !== me) return "stopped" as const;
+      return url ? playClip(me, url, opts, chars) : speakBrowser(me, opts, chars, "Gemini not available");
+    });
+  }
+  return speakBrowser(me, opts, chars, null); // synchronous speechSynthesis.speak()
+}
+
+function simulateLevel(me: Current) {
+  const t0 = Date.now();
+  me.levelTimer = setInterval(() => levelListener?.(0.35 + 0.25 * Math.sin((Date.now() - t0) / 140)), 70);
+}
+
+/** Gemini clip on the shared element. play() is called synchronously; start is checked within 1.5 s. */
+function playClip(me: Current, url: string, opts: SpeakOptions, chars: number): Promise<Result> {
+  const found = element();
+  if (!found) return speakBrowser(me, opts, chars, "no audio element");
+  const el: HTMLAudioElement = found;
+  let playPromise: Promise<void> | undefined;
+  try {
+    el.muted = false;
+    if (el.src !== url) el.src = url;
+    el.currentTime = 0;
+    el.playbackRate = opts.rate;
+    playPromise = el.play();
+  } catch (e) {
+    log(`play() threw: ${errText(e)}`);
+    return speakBrowser(me, opts, chars, "play() threw");
+  }
+  return (async (): Promise<Result> => {
+    const started = await new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => resolve(`did not start within ${PLAY_START_MS} ms`), PLAY_START_MS);
+      const ok = () => { clearTimeout(timer); el.removeEventListener("playing", ok); resolve(null); };
+      el.addEventListener("playing", ok);
+      playPromise?.then(ok, (e) => { clearTimeout(timer); el.removeEventListener("playing", ok); resolve(`play() rejected: ${errText(e)}`); });
+    });
+    if (current !== me) return "stopped";
+    if (started) {
+      log(`Gemini "${opts.phraseId}": ${started} → browser voice`);
+      debugSet("lastVoice", `Browser fallback (${started})`);
+      try { el.pause(); } catch { /* ignore */ }
+      return speakBrowser(me, opts, chars, started);
+    }
+    lastDurationSec = Number.isFinite(el.duration) ? el.duration / opts.rate : null;
+    debugSet("lastVoice", "Gemini (Sulafat)");
+    debugSet("audioUnlocked", "yes (Gemini line playing)");
+    log(`Gemini "${opts.phraseId}": playing${lastDurationSec ? ` (${lastDurationSec.toFixed(1)} s)` : ""}`);
+    debugMark("spoke");
+    simulateLevel(me);
+    await new Promise<void>((resolve) => {
+      const limit = setTimeout(done, ((lastDurationSec ?? 8) + 1.5) * 1000);
+      function done() {
+        clearTimeout(limit);
+        el.removeEventListener("ended", done);
+        el.removeEventListener("error", done);
+        resolve();
+      }
+      me.finish = done;
+      el.addEventListener("ended", done);
+      el.addEventListener("error", done);
+    });
+    if (me.levelTimer) clearInterval(me.levelTimer);
+    levelListener?.(0);
+    if (current !== me) return "stopped";
+    current = null;
+    logEvent("tts_played", { chars, engine: "gemini" });
+    return "gemini";
+  })();
+}
+
+/** Browser voice. speechSynthesis.speak() is called synchronously unless another utterance must be cancelled first. */
+function speakBrowser(me: Current, opts: SpeakOptions, chars: number, why: string | null): Promise<Result> {
+  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+  if (!synth) {
+    log("no browser voice on this device");
+    debugSet("lastVoice", "none (no speechSynthesis)");
+    if (current === me) current = null;
+    return Promise.resolve("failed");
+  }
+  if (why) logEvent("tts_fallback", { chars });
+  refreshVoices();
+  const plain = opts.text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const lang = opts.lang === "english" ? "en-IN" : "hi-IN";
+  const u = new SpeechSynthesisUtterance(plain);
+  u.lang = lang;
+  u.rate = 1.0;
+  u.pitch = 1.0;
+  u.volume = 1;
+  const voice = pickVoiceSync(lang);
+  if (voice) {
+    u.voice = voice;
+    u.lang = voice.lang;
+  }
+  me.utterance = u;
+  lastDurationSec = null;
+  const label = voice ? voice.name : `device default ${lang}`;
+
+  return new Promise<Result>((resolve) => {
+    let started = false;
+    let settled = false;
+    const settle = (r: Result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(startTimer);
+      clearTimeout(endTimer);
+      if (me.levelTimer) clearInterval(me.levelTimer);
+      levelListener?.(0);
+      if (current === me) current = null;
+      resolve(r);
+    };
+    me.finish = () => settle("stopped");
+    u.onstart = () => {
+      started = true;
+      debugSet("lastVoice", `Browser (${label})`);
+      log(`browser voice speaking: ${label}`);
+      debugMark("spoke");
+      simulateLevel(me);
+    };
+    u.onend = () => { log("browser voice finished"); settle(current === me ? "fallback" : "stopped"); };
+    u.onerror = (e) => {
+      const err = (e as SpeechSynthesisErrorEvent).error;
+      if (err !== "interrupted" && err !== "canceled") log(`browser voice error: ${err}`);
+      settle(current === me ? "failed" : "stopped");
+    };
+    // iOS sometimes never fires start (voice still loading, or the synthesizer paused): nudge once, then move on
+    const startTimer = setTimeout(() => {
+      if (started || settled) return;
+      log("browser voice did not start within 1.5 s; resuming");
+      try { synth.resume(); } catch { /* ignore */ }
+    }, 1500);
+    const endTimer = setTimeout(() => { if (!settled) { log("browser voice timed out"); settle(current === me ? "fallback" : "stopped"); } }, chars * 90 + 3500);
+    const go = () => {
+      try {
+        synth.speak(u);
+        logEvent("tts_played", { chars, engine: "browser" });
+      } catch (e) {
+        log(`speechSynthesis.speak threw: ${errText(e)}`);
+        settle("failed");
+      }
+    };
+    // speaking right after cancel() drops the utterance on iOS: wait a beat after a cancel; otherwise speak at once
+    // (inside a tap). A tiny silent priming utterance still playing is not cancelled: the line simply follows it.
+    const since = Date.now() - lastCancelAt;
+    if (since < 120) setTimeout(go, 120 - since);
+    else go();
+  });
 }

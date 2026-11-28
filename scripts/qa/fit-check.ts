@@ -5,7 +5,8 @@ const BASE = process.argv[2] ?? "http://localhost:3002";
   let bad = 0;
   for (const name of ["webkit", "chromium"] as const) {
     const b = name === "webkit" ? await webkit.launch() : await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox"] });
-    for (const [w, h] of [[375, 667], [390, 844], [430, 932]]) {
+    const sizes = process.argv[3] ? process.argv[3].split(",").map((x) => x.split("x").map(Number)) : [[375, 667], [390, 844], [430, 932]];
+    for (const [w, h] of sizes) {
       const p = await b.newPage({ viewport: { width: w, height: h } });
       for (const path of ["/", "/assistant", "/assistant/listening", "/assistant/recovery", "/chat", "/bookings", "/discover"]) {
         await p.goto(BASE + path, { waitUntil: "networkidle" });

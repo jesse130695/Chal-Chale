@@ -1,8 +1,8 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
-import { bindNavigation, initSession } from "@/lib/engine";
+import { Suspense, useEffect, type ReactNode } from "react";
+import { bindNavigation, initSession, preloadFirstLine } from "@/lib/engine";
 import { getState, setState } from "@/lib/store";
 import * as engine from "@/lib/engine";
 import { onOutputLevel, stopSpeaking, unlockAudio } from "@/lib/voice/player";
@@ -23,8 +23,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     // Visual-QA hooks: only compiled in when NEXT_PUBLIC_QA_HOOKS=1 (never in the deployed build)
     if (process.env.NEXT_PUBLIC_QA_HOOKS === "1") (window as unknown as { __cc: unknown }).__cc = { getState, setState, engine };
     onOutputLevel((outLevel) => setState({ outLevel }));
-    const firstTap = () => unlockAudio();
-    window.addEventListener("pointerdown", firstTap, { once: true, capture: true });
+    // iPhone counts only a completed tap (click / touchend) as permission for sound, never pointerdown/touchstart
+    const firstTap = () => {
+      unlockAudio();
+      window.removeEventListener("click", firstTap, true);
+      window.removeEventListener("touchend", firstTap, true);
+    };
+    window.addEventListener("click", firstTap, true);
+    window.addEventListener("touchend", firstTap, true);
+    preloadFirstLine();
     const onHide = () => document.visibilityState === "hidden" && stopSpeaking("navigate");
     document.addEventListener("visibilitychange", onHide);
     return () => {
@@ -38,7 +45,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {children}
       <Sheets />
       <Toast />
-      <DebugPanel />
+      <Suspense fallback={null}><DebugPanel /></Suspense>
     </div>
   );
 }

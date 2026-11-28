@@ -37,7 +37,12 @@ export default function VoiceListening() {
   const [correct, setCorrect] = useState<Highlight | null>(null);
   const g = (min: number, max: number) => fit(min, max, REF_H);
   // shorter phones (667 px, e.g. iPhone SE): `a` px at 667 growing to the 844 value, then the tall-phone value
-  const sh = (a: number, b: number, max = b) => `calc(clamp(${a}px, calc(${a}px + (100dvh - 667px) * ${((b - a) / 177).toFixed(5)}), ${b}px) + ${g(b, max)} - ${b}px)`;
+  // (the same line continues below 667 px, down to about 560 px: the frame is that short while the debug panel is open)
+  const sh = (a: number, b: number, max = b) => {
+    const k = (b - a) / 177;
+    const floor = Math.max(0, Math.round(a - k * 107));
+    return `calc(clamp(${floor}px, calc(${a}px + (var(--app-h, 100dvh) - 667px) * ${k.toFixed(5)}), ${b}px) + ${g(b, max)} - ${b}px)`;
+  };
   const today = todayIST();
 
   const text = `${transcript}${interim ? `${transcript ? " " : ""}${interim}` : ""}`;
@@ -71,7 +76,7 @@ export default function VoiceListening() {
   };
 
   return (
-    <main className="absolute inset-0 flex flex-col overflow-hidden bg-page">
+    <main className="absolute inset-0 flex flex-col overflow-y-auto overflow-x-hidden bg-page no-scrollbar">
       <HeaderB title={voiceTitle(voice === "idle" ? "listening" : voice)} onBack={() => { leaveListening(); router.push("/assistant"); }} />
 
       <div className="flex shrink-0 items-center justify-between px-4" style={{ marginTop: sh(6, 10) }}>

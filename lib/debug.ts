@@ -6,13 +6,13 @@ export type MarkKey = "speechEnd" | "submit" | "processing" | "understandStart" 
 
 export interface DebugState {
   marks: Partial<Record<MarkKey, number>>;
-  audioUnlocked: boolean;
+  audioUnlocked: string;
   lastVoice: string; // "Gemini" | "Browser (name)"
   recognizer: string; // engine language
   notes: string[];
 }
 
-let state: DebugState = { marks: {}, audioUnlocked: false, lastVoice: "none yet", recognizer: "", notes: [] };
+let state: DebugState = { marks: {}, audioUnlocked: "not yet (tap the mic)", lastVoice: "none yet", recognizer: "", notes: [] };
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
@@ -43,7 +43,8 @@ export function debugSet<K extends keyof Omit<DebugState, "marks" | "notes">>(k:
 }
 
 export function debugNote(n: string) {
-  state = { ...state, notes: [...state.notes.slice(-4), `${new Date().toLocaleTimeString("en-IN", { hour12: false })} ${n}`] };
+  try { ((window as unknown as { __ccNotes?: string[] }).__ccNotes ??= []).push(`${Math.round(performance.now())} ${n}`); } catch { /* ignore */ }
+  state = { ...state, notes: [...state.notes.slice(-13), `${new Date().toLocaleTimeString("en-IN", { hour12: false })} ${n}`] };
   emit();
 }
 

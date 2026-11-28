@@ -1,6 +1,6 @@
 "use client";
 
-import { addMessage, handleTurn, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
+import { addMessage, handleTurn, lineReady, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
 import { logEvent } from "../events";
 import { debugNote, debugSet } from "../debug";
 import { detectLang, mergeTrip, parseLocal } from "../nlu-local";
@@ -26,7 +26,14 @@ onBeforeSpeak(() => {
 
 /** Mic tap from any screen. Audio is unlocked inside the tap; the first tap of a visit speaks line 1 first. */
 export async function tapMic(nav: Nav) {
-  unlockAudio(); // synchronous, inside the tap (iPhone allows audio only from a gesture)
+  // Everything up to the first spoken line runs synchronously inside this tap (iPhone allows sound only from a tap):
+  // the shared <audio> element and speechSynthesis are both started here. No await comes before line 1 starts.
+  const firstLine = !getState().firstMicDone && recognitionSupported() && !isListening();
+  const lang = replyLangFor(getState().lastLang);
+  const clip = firstLine && lineReady("first_mic", lang);
+  // the line itself unlocks the engine it plays on; the other engine gets a silent start in the same tap
+  unlockAudio(firstLine ? (clip ? { skipElement: true } : { skipSynth: true }) : {});
+  // (line 1 then plays the loaded clip on the element, or speaks with the browser voice, before any await)
   if (isListening()) {
     stopSpeaking("mic");
     return finishListening();
@@ -37,11 +44,13 @@ export async function tapMic(nav: Nav) {
     setState({ micPermission: "unsupported", voice: "mic-denied", mode: "chat" });
     return micUnavailable(nav, true);
   }
-  if (!getState().firstMicDone) {
-    // first mic tap of the conversation: speak first ("Kahan chalna hai?"), then open the microphone when it finishes
+  if (firstLine) {
+    // first mic tap of the conversation: screen first, then "Kahan chalna hai?" starts inside this tap;
+    // the microphone opens when the line ends (never while the app is speaking)
     setState({ firstMicDone: true, voice: "responding", transcript: "", interim: "", mode: "voice" });
     nav("/assistant/listening");
-    await say("first_mic", {}, { via: "voice", lang: replyLangFor(getState().lastLang) });
+    markFirstLineCall();
+    await say("first_mic", {}, { via: "voice", lang, immediate: true });
   }
   const perm = await requestMic();
   logEvent("mic_permission_result", { result: perm });
@@ -51,6 +60,11 @@ export async function tapMic(nav: Nav) {
   }
   setState({ micPermission: "granted", mode: "voice" });
   beginListening(nav);
+}
+
+/** Test hook: the moment line 1 is requested inside the tap handler (checked against the tap event). */
+function markFirstLineCall() {
+  try { (window as unknown as { __ccFirstLineAt?: number }).__ccFirstLineAt = performance.now(); } catch { /* ignore */ }
 }
 
 /** The app's own recent reply coming back through the microphone is never treated as the traveller's words. */

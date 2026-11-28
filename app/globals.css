@@ -83,7 +83,7 @@ body {
   position: relative;
   width: 100%;
   max-width: 430px;
-  height: 100dvh;
+  height: var(--app-h, 100dvh);
   margin: 0 auto;
   overflow: hidden;
   background: var(--page);
@@ -251,3 +251,8 @@ body {
     transform: translate(-50%, -50%);
   }
 }
+
+/* Debug panel open (?debug=1 only): the app frame is shorter, so Screen 2's middle scrolls instead of hiding controls */
+html[data-debug-open] .debug-scroll { overflow-y: auto; }
+/* phones shorter than the 844 px design: the part above the mic bar scrolls, the mic bar never hides */
+@media (max-height: 843px) { .debug-scroll { overflow-y: auto; } }

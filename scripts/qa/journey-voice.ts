@@ -16,6 +16,7 @@ import { chromium } from "playwright";
   const p = await ctx.newPage();
   const errs: string[] = []; p.on("pageerror", (e) => errs.push(e.message));
   const speak = async (text: string) => {
+    await p.waitForTimeout(1500); // the session is saved 0.4 s after a turn; a reload sooner would lose it
     await p.goto(base + "/assistant", { waitUntil: "networkidle" });
     await p.evaluate((t) => { (window as unknown as { __sayNext: string }).__sayNext = t; }, text);
     const t0 = Date.now();

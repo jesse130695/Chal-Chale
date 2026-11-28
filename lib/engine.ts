@@ -12,7 +12,7 @@ import { getState, initialTrip, setState, type AppState, type PendingQuestion } 
 import { classOf, fareFor, type TrainResult } from "./trains";
 import type { ChatMessage, ClassCode, DemoBooking, ReplyLang, Trip } from "./types";
 import { renderPhrase, ttsLangFor, type PhraseId, type PhraseValues } from "./voice/phrases";
-import { speak, stopSpeaking, unlockAudio, lastDurationSec } from "./voice/player";
+import { speak, stopSpeaking, unlockAudio, lastDurationSec, preloadClip, hasClip } from "./voice/player";
 import { tripValues } from "./voice/values";
 
 type Nav = (path: string) => void;
@@ -196,16 +196,16 @@ function sayQueued(id: PhraseId, p: Parameters<typeof tripValues>[1], opts: { vi
 export async function say(
   id: PhraseId,
   p: Parameters<typeof tripValues>[1],
-  opts: { via: "voice" | "chat"; lang: ReplyLang; message?: Partial<ChatMessage> | false; extra?: PhraseValues },
+  opts: { via: "voice" | "chat"; lang: ReplyLang; message?: Partial<ChatMessage> | false; extra?: PhraseValues; immediate?: boolean },
 ): Promise<string> {
   const values = { ...tripValues({ lang: opts.lang, today: today() }, p), ...(opts.extra ?? {}) };
   const { display } = renderPhrase(id, opts.lang, values);
   if (opts.message !== false) addMessage({ role: "assistant", text: display, via: opts.via, kind: "text", ...(opts.message ?? {}) });
-  if (opts.via === "voice") await speakPhrase(id, p, opts.lang, opts.extra);
+  if (opts.via === "voice") await speakPhrase(id, p, opts.lang, opts.extra, opts.immediate);
   return display;
 }
 
-export async function speakPhrase(id: PhraseId, p: Parameters<typeof tripValues>[1], lang: ReplyLang, extra?: PhraseValues) {
+export async function speakPhrase(id: PhraseId, p: Parameters<typeof tripValues>[1], lang: ReplyLang, extra?: PhraseValues, immediate = false) {
   const s = getState();
   if (!s.settings.speaker) return; // speaker off: nothing is sent to text-to-speech
   const ttsLang = ttsLangFor(id, lang);
@@ -213,9 +213,34 @@ export async function speakPhrase(id: PhraseId, p: Parameters<typeof tripValues>
   const { tts } = renderPhrase(id, ttsLang, values);
   const prevVoice = s.voice;
   setState({ voice: "responding" });
-  await speak({ text: tts, lang: ttsLang, phraseId: id, rate: s.settings.speed });
+  await speak({ text: tts, lang: ttsLang, phraseId: id, rate: s.settings.speed, immediate });
   // go back to what was happening before (still processing if the search is running)
   if (getState().voice === "responding") setState({ voice: prevVoice === "responding" ? "idle" : getState().busy && prevVoice === "processing" ? "processing" : prevVoice === "processing" ? "idle" : prevVoice });
+}
+
+/** The exact words and speech language a fixed line will be spoken with. */
+export function lineFor(id: PhraseId, lang: ReplyLang) {
+  const ttsLang = ttsLangFor(id, lang);
+  return { text: renderPhrase(id, ttsLang, tripValues({ lang: ttsLang, today: today() }, {})).tts, lang: ttsLang };
+}
+
+/** Is the Gemini clip for this fixed line already loaded (so it can start inside the tap)? */
+export function lineReady(id: PhraseId, lang: ReplyLang) {
+  const l = lineFor(id, lang);
+  return hasClip(l.text, l.lang);
+}
+
+/** Load line 1 ahead of time (cached clips only, never the daily quota), so it can start inside the mic tap. */
+export function preloadFirstLine() {
+  for (const lang of ["hinglish", "english"] as ReplyLang[]) {
+    const l = lineFor("first_mic", lang);
+    void preloadClip("first_mic", l.text, l.lang);
+  }
+}
+
+/** Speak taps too once the conversation is in voice (summary, confirmation), not only spoken turns. */
+function voiceSession(via: "voice" | "chat") {
+  return via === "voice" || getState().mode === "voice";
 }
 
 // ---------------------------------------------------------------- trip helpers
@@ -670,9 +695,10 @@ export async function selectTrain(trainNumber: string, via: "voice" | "chat") {
   go("/booking/summary");
   logEvent("readback_shown", {});
   const v = bookingView();
-  if (v && via === "voice") {
-    await say("summary", { train: v.train, date: v.date, seat: v.seat, fare: v.fare.total }, { via, lang: getState().lastLang });
-    setState({ awaitingConfirm: true });
+  if (v && voiceSession(via)) {
+    // screen first (above), then speech
+    await say("summary", { train: v.train, date: v.date, seat: v.seat, fare: v.fare.total }, { via: "voice", lang: getState().lastLang, message: via === "voice" ? undefined : false });
+    if (via === "voice") setState({ awaitingConfirm: true });
   }
 }
 
@@ -718,12 +744,12 @@ export async function confirmBooking(via: "voice" | "chat") {
     addMessage({ role: "assistant", text: renderPhrase("confirmed", s.lastLang, { ref: booking.reference }).display, via });
     saveSession(true);
     go("/booking/confirmed");
-    if (via === "voice") await speakPhrase("confirmed", { ref: booking.reference }, s.lastLang);
+    if (voiceSession(via)) await speakPhrase("confirmed", { ref: booking.reference }, s.lastLang);
   } catch {
     const lang = s.lastLang;
     addMessage({ role: "assistant", text: renderPhrase("network_error", lang).display, via, kind: "error", data: { retryConfirm: true } });
     setState({ saveError: true });
-    if (via === "voice") await speakPhrase("network_error", {}, lang);
+    if (voiceSession(via)) await speakPhrase("network_error", {}, lang);
     throw new Error("booking_failed");
   } finally {
     setState({ busy: false });

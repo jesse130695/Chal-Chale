@@ -7,7 +7,7 @@ import { BottomNav } from "@/components/ui/BottomNav";
 import { Orb, orbStateFor } from "@/components/ui/Orb";
 import { MicButton, RoundButton } from "@/components/ui/controls";
 import { IconCircle } from "@/components/ui/bits";
-import { fit } from "@/lib/fit";
+import { fit, fitDown } from "@/lib/fit";
 import { handleTurn, saveSession } from "@/lib/engine";
 import { getState, setState, useApp } from "@/lib/store";
 import { stopSpeaking, unlockAudio } from "@/lib/voice/player";
@@ -30,7 +30,9 @@ export default function VoiceIdle() {
   const loading = useApp((s) => s.loading);
   const busy = useApp((s) => s.busy);
   const g = (min: number, max: number) => fit(min, max, REF_H);
-  const orbSize = g(180, 220);
+  // below 844 px the layout keeps shrinking (small phones, debug panel open) so the mic bar always shows
+  const d = (low: number, min: number, max: number) => fitDown(low, min, max, REF_H);
+  const orbSize = d(112, 180, 220);
 
   const sendChip = (text: string) => {
     if (getState().busy) return;
@@ -60,12 +62,12 @@ export default function VoiceIdle() {
         </div>
       </HeaderA>
 
-      <section className="relative z-10 flex min-h-0 flex-1 flex-col items-center px-[25px]">
-        <div className="flex shrink-0 justify-center" style={{ marginTop: g(8, 25), width: orbSize, height: orbSize }}>
+      <section className="debug-scroll no-scrollbar relative z-10 flex min-h-0 shrink flex-col items-center px-[25px]">
+        <div className="flex shrink-0 justify-center" style={{ marginTop: d(2, 8, 25), width: orbSize, height: orbSize }}>
           <Orb size={orbSize} state={orbStateFor(voice)} level={outLevel} />
         </div>
 
-        <h2 className="font-display mt-0 text-center text-[26px] font-semibold leading-[34px] tracking-[-0.035em] text-ink" style={{ marginTop: g(10, 22) }}>
+        <h2 className="font-display mt-0 text-center text-[26px] font-semibold leading-[34px] tracking-[-0.035em] text-ink" style={{ marginTop: d(4, 10, 22) }}>
           Where would you like to
           <br />
           travel today?
@@ -74,20 +76,20 @@ export default function VoiceIdle() {
           Just speak naturally. I&apos;ll help you find your train, check quotas, and seat availability.
         </p>
 
-        <p className="flex items-center gap-1.5 text-[12px] font-medium uppercase leading-4 tracking-[0.08em] text-ink-2" style={{ marginTop: g(10, 22) }}>
+        <p className="flex items-center gap-1.5 text-[12px] font-medium uppercase leading-4 tracking-[0.08em] text-ink-2" style={{ marginTop: d(4, 10, 22) }}>
           <Lightbulb size={15} strokeWidth={2} className="text-purple" aria-hidden />
           Try saying
         </p>
 
-        <ul className="w-full" style={{ marginTop: g(8, 12) }}>
+        <ul className="w-full" style={{ marginTop: d(4, 8, 12) }}>
           {TRY_SAYING.map((c, i) => (
-            <li key={c.text} style={{ marginTop: i ? g(8, 12) : 0 }}>
+            <li key={c.text} style={{ marginTop: i ? d(4, 8, 12) : 0 }}>
               <button
                 type="button"
                 onClick={() => sendChip(c.text)}
                 disabled={busy}
                 className="press flex w-full items-center gap-2 rounded-full bg-white pl-4 pr-4 text-left disabled:opacity-70"
-                style={{ height: g(46, 50), boxShadow: "0 8px 24px rgba(83,65,205,.06)" }}
+                style={{ height: d(44, 46, 50), boxShadow: "0 8px 24px rgba(83,65,205,.06)" }}
               >
                 <IconCircle size={28} tone={c.tone}>{c.icon}</IconCircle>
                 <span className="line-clamp-2 min-w-0 flex-1 text-[14.5px] font-semibold leading-[18px] tracking-[-0.018em] text-ink">“{c.text}”</span>
@@ -96,8 +98,11 @@ export default function VoiceIdle() {
             </li>
           ))}
         </ul>
+      </section>
 
-        <div className="flex shrink-0 items-center justify-center gap-[14px]" style={{ marginTop: g(4, 22) }}>
+      {/* the mic bar stays on screen on every phone; on short phones only the part above scrolls */}
+      <div className="relative z-10 flex shrink-0 flex-col items-center px-[25px]">
+        <div className="flex shrink-0 items-center justify-center gap-[14px]" style={{ marginTop: d(2, 4, 22) }}>
           <RoundButton
             label={speaker ? "Turn spoken replies off" : "Turn spoken replies on"}
             pressed={speaker}
@@ -117,7 +122,8 @@ export default function VoiceIdle() {
         <p className="text-center text-[13px] leading-[18px] text-ink-2" style={{ marginTop: g(2, 9) }} aria-live="polite">
           {loading ?? "Tap mic to speak or tap keyboard for smart chat"}
         </p>
-      </section>
+      </div>
+      <div className="min-h-0 flex-1" aria-hidden />
 
       <BottomNav active="assistant" onCentre={() => void tapMic((p) => router.push(p))} />
     </main>
