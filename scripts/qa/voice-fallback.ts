@@ -1,0 +1,20 @@
+import { chromium } from "playwright";
+(async () => {
+  const b = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
+  const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  const errs: string[] = []; p.on("pageerror", (e) => errs.push(e.message));
+  const calls: string[] = [];
+  p.on("request", (r) => { if (r.url().includes("/api/")) calls.push(r.url().split("/api/")[1] + (r.url().endsWith("/api/speak") ? "(" + (r.postDataJSON() as { phraseId: string }).phraseId + ")" : "")); });
+  await p.goto("https://chal-chale.vercel.app/assistant", { waitUntil: "networkidle" });
+  await p.getByRole("button", { name: /Check Tatkal seats for Bangalore/ }).click();
+  await p.waitForTimeout(8000);
+  await p.goto("https://chal-chale.vercel.app/assistant", { waitUntil: "networkidle" });
+  await p.getByRole("button", { name: /Delhi se Varanasi kal subah/ }).click();
+  await p.getByText("Select Train & Pick Seats").waitFor({ timeout: 40000 });
+  await p.waitForTimeout(3000);
+  const body = await p.locator("body").innerText();
+  console.log("/api/speak calls:", calls.join(", ") || "none");
+  console.log("error text on screen:", /error|failed|unavailable|limit/i.test(body));
+  console.log("page errors:", errs.length);
+  await b.close();
+})();

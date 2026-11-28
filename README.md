@@ -11,6 +11,16 @@ Planning docs: `docs/ui-inventory.md`, `docs/build-plan.md`.
 Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS 4 · Supabase (Postgres, RLS) · Gemini (`gemini-3.5-flash-lite` for
 understanding, `gemini-3.8-flash-tts` with voice Sulafat for speech) · browser SpeechRecognition · Plus Jakarta Sans + Inter via `next/font/local`.
 
+## Speech (free tier)
+
+The Gemini key stays on the free tier (10 speech requests a day). So:
+- **Gemini voice (Sulafat)** speaks only the fixed lines (phrase lines 1, 3, 9, 10, 13–18). Each is generated once and cached in
+  Supabase Storage (`tts-cache`); `npx tsx scripts/warm-tts.ts https://chal-chale.vercel.app --check` lists which are cached.
+- **Browser voice** speaks every line with trip details (results brief, summary, confirmation, repeat trip): a soft female
+  hi-IN or en-IN voice where the device offers one, at normal speed (known male voices are skipped).
+- If Gemini fails or the daily limit is reached, the browser voice speaks instead, silently, with no error on screen.
+  After a 429 the server stops asking Gemini for an hour.
+
 ## Setup
 
 1. `npm install`
