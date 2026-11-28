@@ -4,7 +4,7 @@ import { addMessage, haltActivity, handleTurn, hasUnfinishedBooking, markActivit
 import { logEvent } from "../events";
 import { debugNote, debugSet } from "../debug";
 import { showSoundHintOnce } from "../sound-help";
-import { detectLang, mergeTrip, parseLocal } from "../nlu-local";
+import { detectLang, mergeTrip, parseLocal, tripAfter } from "../nlu-local";
 import { getState, setState } from "../store";
 import { onBeforeSpeak, stopSpeaking, unlockAudio } from "./player";
 import {
@@ -94,18 +94,18 @@ function isEcho(text: string): boolean {
  *  often right in alternative 2–5). Ties keep the recognizer's first choice. */
 function bestAlternative(text: string, alternatives?: string[]): string {
   if (!alternatives?.length) return text;
-  const score = (t: string) => {
-    const p = parseLocal(t, today());
-    return (p.from ? 2 : 0) + (p.to ? 2 : 0) + (p.date ? 1 : 0) - (p.unknownPlace ? 1 : 0) - (p.confirmStation ? 0.5 : 0) - (p.stationOptions ? 0.5 : 0);
-  };
-  let best = text;
-  let bestScore = score(text);
+  // the first choice wins whenever it names a place (or a place to confirm): an alternative only helps when the
+  // first choice understood no place at all, and only if it names both ends exactly (no guessed stations)
+  const main = parseLocal(text, today());
+  if (main.from || main.to || main.confirmStation || main.unknownPlace || main.noStation) return text;
   for (const a of alternatives) {
-    const sc = score(a);
-    if (sc > bestScore) { best = a; bestScore = sc; }
+    const p = parseLocal(a, today());
+    if (p.from && p.to && !p.confirmStation && !p.highlights.some((h) => h.fix)) {
+      debugNote(`used recognizer alternative: "${a}"`);
+      return a;
+    }
   }
-  if (best !== text) debugNote(`used recognizer alternative: "${best}"`);
-  return best;
+  return text;
 }
 
 /** Route and date already complete: the end-of-speech pause can be shorter. */
@@ -114,12 +114,12 @@ function completeTrip(text: string): boolean {
   if (getState().pending?.slot === "station-confirm" && /^(haan|haa|ha|han|yes|ji|nahi|nahin|no|हाँ|हां|जी|नहीं|ना)(?![\p{L}\p{M}])/iu.test(text.trim())) return true;
   if (completeKey(text) !== null) return true;
   // route heard and only the date missing: the question comes after the shorter pause too
-  const t = mergeTrip(getState().trip, parseLocal(text, today()));
+  const t = tripAfter(getState().trip, parseLocal(text, today()), Boolean(getState().pending));
   return Boolean(t.from && t.to && t.from !== t.to);
 }
 
 function completeKey(text: string): string | null {
-  const t = mergeTrip(getState().trip, parseLocal(text, today()));
+  const t = tripAfter(getState().trip, parseLocal(text, today()), Boolean(getState().pending));
   return t.from && t.to && t.date && t.from !== t.to ? `${t.from}|${t.to}|${t.date}|${t.classCode ?? ""}` : null;
 }
 

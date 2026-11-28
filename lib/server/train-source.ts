@@ -325,7 +325,7 @@ export async function trainsFor(trip: Trip): Promise<TrainsForResult> {
     const rcP = railcoreBody(trip);
     // Rail Core slower than 1.5 s and sample data exists: show the sample now; Rail Core finishes in the
     // background and its answer is cached for the next search (update quietly)
-    const quick = await Promise.race([rcP, new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+    const quick = await Promise.race([rcP, new Promise<null>((r) => setTimeout(() => r(null), 1200))]);
     let rc = quick;
     if (!rc) {
       const sample = await sampleP;

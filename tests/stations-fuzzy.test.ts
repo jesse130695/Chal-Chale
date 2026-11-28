@@ -72,3 +72,17 @@ describe("more cities by their Hindi names", () => {
   const cases: [string, string][] = [["दिल्ली से जबलपुर", "JBP"], ["दिल्ली से लुधियाना", "LDH"], ["दिल्ली से कोटा", "KOTA"], ["दिल्ली से उज्जैन", "UJN"], ["दिल्ली से ऋषिकेश", "YNRK"], ["दिल्ली से जमशेदपुर", "TATA"], ["दिल्ली से सिलीगुड़ी", "NJP"], ["दिल्ली से तिरुपति", "TPTY"], ["दिल्ली से शिर्डी", "SNSI"], ["दिल्ली से मुगलसराय", "DDU"]];
   for (const [s, code] of cases) it(s, () => expect(parseLocal(s, T).to).toBe(code));
 });
+
+describe("the 8:31 PM recording", () => {
+  it("दिल्ली से वसी के लिए ट्रेन बताओ → Delhi, Varanasi? and no date", () => {
+    const p = parseLocal("दिल्ली से वसी के लिए ट्रेन बताओ", T);
+    expect(p.from).toBe("NDLS");
+    expect(p.confirmStation?.code).toBe("BSB");
+    expect(p.date).toBeUndefined();
+  });
+  it("a new route never keeps the old date", async () => {
+    const { tripAfter } = await import("../lib/nlu-local");
+    const t = tripAfter({ from: "NDLS", to: "AGC", date: "2026-11-29", passengers: 1, quota: "GN" }, parseLocal("Delhi se Varanasi jana hai", T), false);
+    expect([t.from, t.to, t.date]).toEqual(["NDLS", "BSB", undefined]);
+  });
+});

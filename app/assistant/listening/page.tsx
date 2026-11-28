@@ -9,7 +9,7 @@ import { MicButton, RoundButton } from "@/components/ui/controls";
 import { InfoChip, StatusPill } from "@/components/ui/bits";
 import { Sheet, SheetRow } from "@/components/ui/Sheet";
 import { fit } from "@/lib/fit";
-import { mergeTrip, parseLocal, type Highlight } from "@/lib/nlu-local";
+import { mergeTrip, tripAfter, parseLocal, type Highlight } from "@/lib/nlu-local";
 import { shortDate, todayIST } from "@/lib/format";
 import { STATIONS, station } from "@/lib/sample-data";
 import { getState, setState, useApp } from "@/lib/store";
@@ -51,10 +51,9 @@ export default function VoiceListening() {
   const live = useMemo(() => parseLocal(text, today), [text, today]);
   // chips appear as each detail is understood: what was already said plus what is being said now
   // a new route being said starts a new trip: the last search's date is not shown (it will be asked)
-  const fresh = !pending && Boolean(live.from || live.to) && (live.from !== trip.from || live.to !== trip.to || Boolean(live.from && live.to));
   const heardNow = Boolean(`${transcript} ${interim}`.trim());
   // nothing heard yet in this session: no chips from the last search
-  const chipsTrip = !heardNow && !pending ? ({ passengers: 1, quota: "GN" } as typeof trip) : mergeTrip(fresh ? { passengers: 1, quota: trip.quota ?? "GN" } : trip, live);
+  const chipsTrip = !heardNow && !pending ? ({ passengers: 1, quota: "GN" } as typeof trip) : tripAfter(trip, live, Boolean(pending));
 
   // After a one-question follow-up is spoken, listen again in the same screen
   const asked = useRef<string | null>(null);

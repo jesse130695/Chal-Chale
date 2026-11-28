@@ -31,7 +31,7 @@ const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("
       var text = item.t;
       var w = text.split(" "), i = 0;
       setTimeout(function () {
-        s._iv = setInterval(function () { i++; var r = [{ transcript: w.slice(0, i).join(" "), confidence: 0 }]; r.isFinal = false; s.onresult && s.onresult({ resultIndex: 0, results: [r] }); if (i >= w.length) { clearInterval(s._iv); M.lastEnd = Date.now(); } }, 200);
+        s._iv = setInterval(function () { i++; var r = [{ transcript: w.slice(0, i).join(" "), confidence: 0 }]; if (item.alt && i >= w.length) r.push({ transcript: item.alt, confidence: 0 }); r.isFinal = false; s.onresult && s.onresult({ resultIndex: 0, results: [r] }); if (i >= w.length) { clearInterval(s._iv); M.lastEnd = Date.now(); } }, 200);
       }, item.d);
     };
     R.prototype.stop = function () { clearInterval(this._iv); }; R.prototype.abort = function () { clearInterval(this._iv); };
@@ -42,7 +42,7 @@ const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("
   const errs: string[] = [];
   p.on("pageerror", (e) => errs.push(e.message));
   const results: Record<string, unknown> = {};
-  const say = (t: string, delay = 300) => p.evaluate(`window.__m.queue.push({ t: ${JSON.stringify(t)}, d: ${delay} });`);
+  const say = (t: string, delay = 300, alt = "") => p.evaluate(`window.__m.queue.push({ t: ${JSON.stringify(t)}, d: ${delay}, alt: ${JSON.stringify(alt)} });`);
   const lastEnd = () => p.evaluate("window.__m.lastEnd") as Promise<number>;
   const waitResults = async (n: number) => {
     const ok = await p.waitForFunction((k) => document.querySelectorAll("main").length && (document.body.innerText.match(/Select Train & Pick Seats/g) || []).length >= 1 && location.pathname === "/chat" && (window as unknown as { __m: { lastEnd: number } }).__m.lastEnd > k, n, { timeout: 15000 }).then(() => true).catch(() => false);
@@ -109,8 +109,28 @@ const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("
   results.s4_results = await waitResults(end4b - 1);
   results.s4_date = /30 Nov|Mon, 30/.test(await p.locator("main").innerText().catch(() => ""));
 
+  // 4b the recording's case: "दिल्ली से वसी के लिए ट्रेन बताओ" with a misleading recognizer alternative (Vadodara),
+  // after a search that had a date → "Varanasi?" → हाँ → "Kab jaana hai?" → कल → Varanasi results
+  await p.waitForTimeout(2500);
+  const notesBefore = ((await p.evaluate("(window.__ccNotes || []).length")) as number);
+  await say("दिल्ली से वसी के लिए ट्रेन बताओ", 300, "दिल्ली से वडोदरा के लिए ट्रेन बताओ");
+  await say("हाँ", 900);
+  await say("कल", 900);
+  await micTap();
+  const pre4b = end4b;
+  const doneB = await p.waitForFunction("window.__m.queue.length === 0 && window.__m.lastEnd > " + pre4b, null, { timeout: 25000 }).then(() => true).catch(() => false);
+  const e4b = await lastEnd();
+  results.s4b_allAnswersHeard = doneB;
+  results.s4b_results = await waitResults(e4b - 1);
+  const text4b = await p.locator("main").innerText().catch(() => "");
+  results.s4b_varanasi = /Varanasi|BSB/.test(text4b) && !/Vadodara|BRC/.test(text4b.slice(-1500));
+  const newNotes = ((await p.evaluate("(window.__ccNotes || []).slice(" + notesBefore + ")")) as string[]).join(" | ");
+  results.s4b_askedConfirm = /Varanasi\?/.test(text4b) || /requested/.test(newNotes);
+  results.s4b_askedDate = /ask_date[^|]*requested/.test(newNotes);
+  const end4c = e4b;
+
   // 5–8 more sessions in a row: every one must hear and answer
-  let prev = end4b;
+  let prev = end4c;
   const more: (number | null)[] = [];
   for (const t of ["Delhi se Jaipur kal", "Delhi se Lucknow kal", "Mumbai se Pune kal", "दिल्ली से आगरा कल"]) {
     await p.waitForTimeout(2200);
@@ -140,7 +160,7 @@ const [vw, vh] = (process.argv.find((a) => a.startsWith("--viewport="))?.split("
   results.recognizerStarts = await p.evaluate("window.__m.starts");
   results.separateMicStreams = await p.evaluate("window.__m.gum");
   results.pageErrors = errs;
-  const pass = results.s1_question && (results.s1_questionMsAfterSpeechEnd as number) <= 1500 && results.s1_results && !results.s1_recoveryShown && results.s2_results && results.s3_results && results.s4_askedDateAgain && results.s4_results && more.every((x) => x !== null) && results.home_stayed && results.home_silent && !errs.length;
+  const pass = results.s1_question && (results.s1_questionMsAfterSpeechEnd as number) <= 1500 && results.s1_results && !results.s1_recoveryShown && results.s2_results && results.s3_results && results.s4_askedDateAgain && results.s4_results && results.s4b_results && results.s4b_varanasi && results.s4b_askedDate && more.every((x) => x !== null) && results.home_stayed && results.home_silent && !errs.length;
   console.log(JSON.stringify({ engine, viewport: `${vw}x${vh}`, flaky, pass: Boolean(pass), ...results }));
   await b.close();
   process.exit(pass ? 0 : 1);

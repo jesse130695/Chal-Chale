@@ -340,3 +340,15 @@ export function mergeTrip(trip: Trip, p: Partial<LocalParse>): Trip {
     timing: p.timing ?? trip.timing,
   };
 }
+
+/**
+ * The trip after these words. A full route (from and to) always starts a new trip, and so does a new place when
+ * no question is waiting: the date, class and time of the last search are never carried into a new route (the
+ * traveller is asked "Kab jaana hai?" instead). An answer to a question merges into the current trip.
+ */
+export function tripAfter(trip: Trip, p: Partial<LocalParse>, questionWaiting: boolean): Trip {
+  // a place said (or a place being confirmed) without a question waiting is a new request
+  const placeSaid = Boolean(p.from || p.to || p.confirmStation || p.unknownPlace || p.noStation);
+  const fresh = Boolean(p.from && p.to) || (!questionWaiting && placeSaid);
+  return mergeTrip(fresh ? ({ passengers: 1, quota: trip.quota ?? "GN" } as Trip) : trip, p);
+}

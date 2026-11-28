@@ -6,7 +6,7 @@
 import { logEvent } from "./events";
 import { debugMark, debugNote, debugTurnStart } from "./debug";
 import { shortDate, todayIST } from "./format";
-import { mergeTrip, parseLocal, detectLang } from "./nlu-local";
+import { mergeTrip, parseLocal, detectLang, tripAfter } from "./nlu-local";
 import { placeDistance } from "./phonetic";
 import { learnedStations, registerStations, station, STATIONS } from "./sample-data";
 import { getState, initialTrip, setState, type AppState, type PendingQuestion } from "./store";
@@ -373,7 +373,7 @@ export function prefetchFor(text: string) {
   try {
     const local = parseLocal(text, today());
     if (local.intent !== "trip" || local.stationOptions) return;
-    const t = mergeTrip(getState().trip, local);
+    const t = tripAfter(getState().trip, local, Boolean(getState().pending));
     if (!t.from || !t.to || !t.date || t.from === t.to) return;
     void fetchTrains({ ...t, trainNumber: undefined, seatId: undefined }).catch(() => undefined);
   } catch { /* prefetch is only a speed-up */ }
@@ -535,8 +535,8 @@ export async function handleTurn(input: TurnInput) {
     }
     // a new route said out loud starts a new trip: the date (and class, time) of the last search are not reused,
     // so "Delhi se Varanasi" is asked "Kab jaana hai?" instead of silently searching the old date
-    if (newRoute(getState().trip, local, pend)) setState({ trip: freshTrip(getState().trip) });
-    const localTrip = mergeTrip(getState().trip, local);
+    const localTrip = tripAfter(getState().trip, local, Boolean(pend));
+    if (local.from && local.to) setState({ trip: { ...localTrip } }); // a full new route replaces the old trip now
     // medium match ("varnan" → Varanasi?): ask once before searching
     if (local.intent === "trip" && local.confirmStation && !localTrip[local.confirmStation.role]) {
       showUser();
@@ -697,8 +697,7 @@ export async function handleTurn(input: TurnInput) {
     // trip details (also the fall-through for select/confirm without context)
     // the lexicon's reading of the places wins over the model's (the model must not swap Varanasi for Nashik)
     const slots = { ...u.slots, ...(local.from ? { from: local.from } : {}), ...(local.to ? { to: local.to } : {}) };
-    if (newRoute(getState().trip, slots, getState().pending)) setState({ trip: freshTrip(getState().trip) });
-    const merged = mergeTrip(getState().trip, slots);
+    const merged = tripAfter(getState().trip, slots, Boolean(getState().pending));
     if (u.intent === "trip" || Object.keys(u.slots).length) {
       const changedRoute = merged.from !== getState().trip.from || merged.to !== getState().trip.to || merged.date !== getState().trip.date || merged.classCode !== getState().trip.classCode;
       setState({ trip: { ...merged, trainNumber: changedRoute ? undefined : merged.trainNumber, seatId: changedRoute ? undefined : merged.seatId } });
