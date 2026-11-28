@@ -13,7 +13,7 @@ import { compareFares, confirmBooking, ensureGreeting, foodOptions, handleTurn, 
 import { addDays, clockTime, durationLabel, rupees, shortDate, todayIST } from "@/lib/format";
 import { station } from "@/lib/sample-data";
 import { getState, setState, useApp } from "@/lib/store";
-import { classOf, type TrainResult } from "@/lib/trains";
+import { classOf, routeName, type TrainResult } from "@/lib/trains";
 import { stopSpeaking } from "@/lib/voice/player";
 import { tapMic } from "@/lib/voice/controller";
 import type { ChatMessage, ClassCode } from "@/lib/types";
@@ -219,7 +219,7 @@ function Message({ m, isLatestResults, showDateChips, results, selected, showMor
                 {post}
               </p>
               <InfoChip className="mt-3 h-[32px] w-full px-[14px] text-[11.6px] font-medium text-ink" icon={<Route size={16} strokeWidth={2} className="text-purple" aria-hidden />}>
-                {station(from).name} ({from}) → {station(to).name} ({to})
+                {routeName(from)} → {routeName(to)}
               </InfoChip>
             </AssistantBubble>
           </AssistantRow>

@@ -26,7 +26,11 @@ export async function POST(req: NextRequest) {
     quota: "GN",
   };
   try {
-    const { trains, source, stations, routeMatched } = await trainsFor(trip);
+    const { trains, source, stations, routeMatched, railcoreError } = await trainsFor(trip);
+    // live data could not be checked and the sample data has no such route: say so honestly (never "no trains")
+    if (railcoreError && railcoreError !== "empty" && !trains.length) {
+      return NextResponse.json({ error: "train data unavailable", unavailable: true }, { status: 503 });
+    }
     const opts = { routeMatched };
     let results = searchTrains(trains, trip, opts);
     // a stated departure window is a preference: if nothing leaves in it, show the day's trains instead

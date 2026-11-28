@@ -237,3 +237,17 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Touch targets: every control answers taps over at least 44 × 44 px, without changing how it looks */
+@layer base {
+  button, a[href], [role="button"] { position: relative; }
+  button::after, a[href]::after, [role="button"]::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}

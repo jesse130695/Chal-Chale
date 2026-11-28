@@ -13,6 +13,7 @@ import { mergeTrip, parseLocal, type Highlight } from "@/lib/nlu-local";
 import { shortDate, todayIST } from "@/lib/format";
 import { STATIONS, station } from "@/lib/sample-data";
 import { getState, setState, useApp } from "@/lib/store";
+import { routeCode } from "@/lib/trains";
 import { handleTurn } from "@/lib/engine";
 import { clearWords, finishListening, isPaused, leaveListening, listenAgain, togglePause } from "@/lib/voice/controller";
 import { voiceTitle } from "@/components/app/titles";
@@ -35,6 +36,8 @@ export default function VoiceListening() {
   const [paused, setPaused] = useState(false);
   const [correct, setCorrect] = useState<Highlight | null>(null);
   const g = (min: number, max: number) => fit(min, max, REF_H);
+  // shorter phones (667 px, e.g. iPhone SE): `a` px at 667 growing to the 844 value, then the tall-phone value
+  const sh = (a: number, b: number, max = b) => `calc(clamp(${a}px, calc(${a}px + (100dvh - 667px) * ${((b - a) / 177).toFixed(5)}), ${b}px) + ${g(b, max)} - ${b}px)`;
   const today = todayIST();
 
   const text = `${transcript}${interim ? `${transcript ? " " : ""}${interim}` : ""}`;
@@ -68,10 +71,10 @@ export default function VoiceListening() {
   };
 
   return (
-    <main className="absolute inset-0 flex flex-col overflow-y-auto overflow-x-hidden bg-page no-scrollbar">
+    <main className="absolute inset-0 flex flex-col overflow-hidden bg-page">
       <HeaderB title={voiceTitle(voice === "idle" ? "listening" : voice)} onBack={() => { leaveListening(); router.push("/assistant"); }} />
 
-      <div className="flex shrink-0 items-center justify-between px-4" style={{ marginTop: 10 }}>
+      <div className="flex shrink-0 items-center justify-between px-4" style={{ marginTop: sh(6, 10) }}>
         <StatusPill className="h-7 px-3 text-[13px] font-semibold text-ink" dot={voice === "processing" ? "#8C80E6" : "var(--purple)"}>
           {voice === "processing" ? "Processing…" : paused ? "Paused" : "Listening…"}
         </StatusPill>
@@ -81,20 +84,20 @@ export default function VoiceListening() {
         </StatusPill>
       </div>
 
-      <div className="flex shrink-0 justify-center" style={{ marginTop: g(30, 48) }}>
-        <Orb state={voice === "processing" ? "processing" : "listening"} size={g(235, 255)} level={micLevel} />
+      <div className="flex shrink-0 justify-center" style={{ marginTop: sh(8, 30, 48) }}>
+        <Orb state={voice === "processing" ? "processing" : "listening"} size={sh(150, 235, 255)} level={micLevel} />
       </div>
 
-      <div className="mx-auto flex h-[38px] w-[135px] shrink-0 items-center justify-center gap-[7px] rounded-full bg-white" style={{ marginTop: g(16, 32), boxShadow: "0 8px 22px rgba(83,65,205,.06)" }} aria-hidden>
+      <div className="mx-auto flex h-[38px] w-[135px] shrink-0 items-center justify-center gap-[7px] rounded-full bg-white" style={{ marginTop: sh(8, 16, 32), boxShadow: "0 8px 22px rgba(83,65,205,.06)" }} aria-hidden>
         <Waveform level={paused ? 0 : micLevel} />
       </div>
 
-      <section className="mx-4 shrink-0 rounded-[22px] bg-white px-4 pb-3 pt-[16px]" style={{ marginTop: g(20, 25), minHeight: 161, boxShadow: "0 12px 32px rgba(83,65,205,.08)" }}>
+      <section className="mx-4 shrink-0 rounded-[22px] bg-white px-4 pb-3 pt-[16px]" style={{ marginTop: sh(10, 20, 25), minHeight: sh(118, 161), boxShadow: "0 12px 32px rgba(83,65,205,.08)" }}>
         <p className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-ink-2">
           <Speech size={16} strokeWidth={2} className="text-purple" aria-hidden />
           Live speech transcription
         </p>
-        <div className="mt-2 max-h-[80px] overflow-y-auto">
+        <div className="mt-2 overflow-y-auto" style={{ maxHeight: sh(54, 80) }}>
           <Transcript text={text} highlights={live.highlights} onToken={setCorrect} />
         </div>
         <div className="mt-2 flex items-start gap-3">
@@ -117,7 +120,7 @@ export default function VoiceListening() {
           <>
             {(chipsTrip.from || chipsTrip.to) && (
               <InfoChip className="h-[26px] px-2.5 text-[11.5px] font-medium text-ink" icon={<TrainFront size={14} strokeWidth={2} className="text-purple" aria-hidden />}>
-                {chipsTrip.from ?? "…"} → {chipsTrip.to ?? "…"}
+                {chipsTrip.from ? routeCode(chipsTrip.from) : "…"} → {chipsTrip.to ? routeCode(chipsTrip.to) : "…"}
               </InfoChip>
             )}
             {chipsTrip.date && (
@@ -135,7 +138,7 @@ export default function VoiceListening() {
         <span className="w-1 shrink-0" aria-hidden />
       </div>
 
-      <div className="mx-4 flex h-[92px] shrink-0 items-center justify-between rounded-[46px] bg-white px-4" style={{ marginTop: g(18, 28), boxShadow: "0 12px 32px rgba(83,65,205,.08)" }}>
+      <div className="mx-4 flex shrink-0 items-center justify-between rounded-[46px] bg-white px-4" style={{ height: sh(84, 92), marginTop: sh(8, 18, 28), boxShadow: "0 12px 32px rgba(83,65,205,.08)" }}>
         <RoundButton size={48} tone="lav" label={paused ? "Resume listening" : "Pause listening"} pressed={paused} onClick={() => { togglePause(); setPaused(isPaused()); }}>
           <Pause size={24} strokeWidth={2.2} aria-hidden />
         </RoundButton>
@@ -145,7 +148,7 @@ export default function VoiceListening() {
         </RoundButton>
       </div>
 
-      <p className="flex shrink-0 items-center justify-center gap-2 pb-4 text-[11.7px] font-medium text-ink-2" style={{ marginTop: 8, paddingBottom: `calc(16px + var(--safe-bottom))` }} aria-live="polite">
+      <p className="flex shrink-0 items-center justify-center gap-2 pb-4 text-[11.7px] font-medium text-ink-2" style={{ marginTop: sh(4, 8), paddingBottom: `calc(${sh(8, 16)} + var(--safe-bottom))` }} aria-live="polite">
         <RefreshCw size={15} strokeWidth={2.2} className="text-purple" style={{ animation: voice === "processing" ? "orb-spin 1.2s linear infinite" : undefined }} aria-hidden />
         {loading ?? "AI is processing your journey parameters…"}
       </p>

@@ -4,6 +4,7 @@
 // so switching between them never restarts the trip.
 
 import { logEvent } from "./events";
+import { debugMark, debugTurnStart } from "./debug";
 import { shortDate, todayIST } from "./format";
 import { mergeTrip, parseLocal, detectLang } from "./nlu-local";
 import { learnedStations, registerStations, station } from "./sample-data";
@@ -267,6 +268,7 @@ const TRAINS_TIMEOUT_MS = 9000;
 
 async function understand(text: string): Promise<Understanding> {
   const s = getState();
+  debugMark("understandStart");
   const res = await fetch("/api/understand", {
     method: "POST",
     signal: AbortSignal.timeout(UNDERSTAND_TIMEOUT_MS),
@@ -285,6 +287,7 @@ async function understand(text: string): Promise<Understanding> {
   if (!res.ok) throw new Error(`understand ${res.status}`);
   const u = (await res.json()) as Understanding;
   rememberStations(u.stations);
+  debugMark("understandEnd");
   return u;
 }
 
@@ -297,8 +300,33 @@ function rememberStations(list: { code: string; name: string; city: string; hi?:
   setState({ stations: learnedStations() });
 }
 
-/** Train search with a timeout; registers the station names it returns. */
-async function fetchTrains(trip: Trip): Promise<TrainsData> {
+// Searches already started (while the traveller was still speaking, or a moment ago), reused for 60 s
+const inflight = new Map<string, { at: number; promise: Promise<TrainsData> }>();
+
+/** Start the train search as soon as the words heard so far hold route and date (before the pause ends). */
+export function prefetchFor(text: string) {
+  try {
+    const local = parseLocal(text, today());
+    if (local.intent !== "trip" || local.stationOptions) return;
+    const t = mergeTrip(getState().trip, local);
+    if (!t.from || !t.to || !t.date || t.from === t.to) return;
+    void fetchTrains({ ...t, trainNumber: undefined, seatId: undefined }).catch(() => undefined);
+  } catch { /* prefetch is only a speed-up */ }
+}
+
+/** Train search with a timeout (shared by the prefetch and the turn). */
+function fetchTrains(trip: Trip): Promise<TrainsData> {
+  const key = tripKey(trip);
+  const hit = inflight.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return hit.promise;
+  const promise = fetchTrainsNow(trip);
+  inflight.set(key, { at: Date.now(), promise });
+  promise.catch(() => inflight.delete(key));
+  return promise;
+}
+
+async function fetchTrainsNow(trip: Trip): Promise<TrainsData> {
+  debugMark("trainsStart");
   const res = await fetch("/api/trains", {
     method: "POST",
     signal: AbortSignal.timeout(TRAINS_TIMEOUT_MS),
@@ -308,6 +336,7 @@ async function fetchTrains(trip: Trip): Promise<TrainsData> {
   if (!res.ok) throw new Error(String(res.status));
   const data = (await res.json()) as TrainsData;
   rememberStations(data.stations);
+  debugMark("trainsEnd");
   return data;
 }
 
@@ -328,6 +357,8 @@ export async function handleTurn(input: TurnInput) {
   const via = input.via;
   let spec: { key: string; promise: Promise<TrainsData> } | null = null;
   setState({ mode: via, busy: true, voice: via === "voice" ? "processing" : s0.voice, dateChips: false });
+  debugTurnStart();
+  debugMark("processing");
 
   try {
     // Voice: nothing heard, or recognition confidence too low → recovery (screen 7), two in a row → typing
@@ -347,6 +378,7 @@ export async function handleTurn(input: TurnInput) {
         } else {
           setState({ voice: "error" });
           go("/assistant/recovery");
+      debugMark("recoveryShown");
           await say("not_understood", {}, { via, lang, message: false });
           setState({ voice: "error" });
         }
@@ -355,7 +387,15 @@ export async function handleTurn(input: TurnInput) {
     }
 
     if (getState().messages.length === 0) addMessage({ role: "assistant", text: GREETING, via: "chat" });
-    if (!input.silentUser) addMessage({ role: "user", text: input.text, via });
+    // Typed words and chips are shown at once. Spoken words are saved only once they are understood as a real
+    // request, so a garbled or misheard transcript never appears as the traveller's message.
+    let userShown = false;
+    const showUser = () => {
+      if (userShown || input.silentUser) return;
+      userShown = true;
+      addMessage({ role: "user", text: input.text, via });
+    };
+    if (via === "chat" || input.structured) showUser();
 
     // Tap chips: values are known, no understanding call
     if (input.structured) {
@@ -380,6 +420,7 @@ export async function handleTurn(input: TurnInput) {
       setState({ trip: t, pending: null, loading: `Checking availability for ${t.from} to ${t.to}…` });
       spec = { key: tripKey(t), promise: fetchTrains(t) };
       spec.promise.catch(() => undefined);
+      showUser();
       if (via === "voice") {
         const l = replyLangFor(local.lang);
         sayQueued("understood", { from: t.from, to: t.to, date: t.date, classCode: t.classCode }, { via, lang: l });
@@ -395,6 +436,7 @@ export async function handleTurn(input: TurnInput) {
       if (spec) return await runSearch(via, replyLangFor(local.lang), spec.promise);
       return await networkError(input.text, via);
     }
+    if (u.intent !== "unknown" || Object.keys(u.slots).length) showUser();
     const lang = replyLangFor(u.lang);
     setState({ lastLang: lang, lowConfidenceTurns: 0, recovery: null });
 
@@ -468,6 +510,7 @@ export async function handleTurn(input: TurnInput) {
       if (via === "voice") {
         setState({ recovery: { reason: "low-confidence", captured: input.text, confidence: input.confidence ?? null, at: nowISO() }, voice: "error", lowConfidenceTurns: getState().lowConfidenceTurns + 1 });
         go("/assistant/recovery");
+      debugMark("recoveryShown");
         await say("not_understood", {}, { via, lang, message: false });
         return;
       }
@@ -494,6 +537,7 @@ async function networkError(text: string, via: "voice" | "chat") {
   if (via === "voice") {
     setState({ recovery: { reason: "network", captured: text, confidence: null, at: nowISO() }, voice: "error" });
     go("/assistant/recovery");
+      debugMark("recoveryShown");
     await say("network_error", {}, { via, lang, message: false });
     return;
   }
@@ -509,6 +553,7 @@ async function continueTrip(via: "voice" | "chat", lang: ReplyLang) {
     logEvent("clarifying_question_asked", { slot: missing });
     const id: PhraseId = missing === "date" ? "ask_date" : missing === "from" ? "ask_from" : "ask_to";
     setState({ loading: null });
+    debugMark("questionShown");
     await say(id, {}, { via, lang, message: { kind: missing === "date" ? "date-chips" : "text" } });
     return;
   }
@@ -539,6 +584,7 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
     if (via === "voice") {
       setState({ recovery: { reason: "network", captured: getState().messages.filter((m) => m.role === "user").at(-1)?.text ?? "", confidence: null, at: nowISO() }, voice: "error" });
       go("/assistant/recovery");
+      debugMark("recoveryShown");
       sayQueued("network_error", {}, { via, lang, message: false });
     } else addMessage({ role: "assistant", text: renderPhrase("network_error", lang).display, via, kind: "error", data: { retrySearch: true } });
     return;
@@ -548,6 +594,7 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
   if (!results.length) {
     setState({ results: null, resultsFor: null });
     go("/chat");
+    debugMark("resultsShown");
     const alt = alternative as { kind: "date"; date: string; reason: string } | { kind: "class"; classCode: ClassCode; reason: string } | null;
     const altDate = alt && alt.kind === "date" ? alt.date : null;
     const msg: Partial<ChatMessage> = { kind: "no-trains", data: { alternative, trip: t } };
@@ -573,6 +620,7 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
   addMessage({ role: "assistant", text: introText(results.length, t.date), via, kind: "results", data: { from: t.from, to: t.to, n: results.length } });
   logEvent("options_shown", { n: results.length });
   go("/chat");
+  debugMark("resultsShown");
   // screen first, then speech: the brief follows the "understood" line in the queue
   if (via === "voice") void queueSpeech(() => playBriefNow());
 }

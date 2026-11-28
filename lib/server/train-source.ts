@@ -97,6 +97,10 @@ export function runsLabelOf(days: number[]): string {
   return set.map((d) => DAY_SHORT[d]).join(", ");
 }
 
+// Same route and date within 10 minutes (a prefetch while speaking, then the turn, a repeat): one Rail Core call.
+// Rail Core allows 100 calls a day on this key, so repeats never spend quota.
+const rcCache = new Map<string, { at: number; body: unknown }>();
+
 async function railcoreTrains(trip: Trip, stations: Map<string, { code: string; name: string; city: string }>): Promise<Train[]> {
   const key = process.env.RAILCORE_API_KEY;
   const base = process.env.RAILCORE_BASE_URL || "https://ir.railcore.tech/v1";
@@ -107,9 +111,19 @@ async function railcoreTrains(trip: Trip, stations: Map<string, { code: string; 
   url.searchParams.set("date", trip.date!);
   url.searchParams.set("quota", "GN");
   url.searchParams.set("match", "city"); // "Delhi" covers New Delhi, Delhi Jn, Hazrat Nizamuddin and Anand Vihar
-  const res = await fetch(url, { headers: { "X-RailCore-Key": key, Accept: "application/json" }, signal: AbortSignal.timeout(6000), cache: "no-store" });
-  const body = (await res.json().catch(() => null)) as { success?: boolean; data?: { trains?: RailCoreTrain[] }; error?: { code?: string } } | null;
-  if (!res.ok || !body?.success) throw new Error(`Rail Core ${res.status} ${body?.error?.code ?? ""}`.trim());
+  type Body = { success?: boolean; data?: { trains?: RailCoreTrain[] }; error?: { code?: string } } | null;
+  const cacheKey = url.toString();
+  const hit = rcCache.get(cacheKey);
+  let body: Body;
+  if (hit && Date.now() - hit.at < 600_000) body = hit.body as Body;
+  else {
+    const res = await fetch(url, { headers: { "X-RailCore-Key": key, Accept: "application/json" }, signal: AbortSignal.timeout(6000), cache: "no-store" });
+    body = (await res.json().catch(() => null)) as Body;
+    if (!res.ok || !body?.success) throw new Error(`Rail Core ${res.status} ${body?.error?.code ?? ""}`.trim());
+    rcCache.set(cacheKey, { at: Date.now(), body });
+    if (rcCache.size > 200) rcCache.delete(rcCache.keys().next().value!);
+  }
+  if (!body?.success) throw new Error("Rail Core");
   const trains = body.data?.trains ?? [];
   const out: Train[] = [];
   const cityOf = (code: string) => STATIONS.find((s) => s.code === code)?.city;
@@ -182,10 +196,13 @@ export async function trainsFor(trip: Trip): Promise<TrainSourceResult> {
     try {
       const trains = await railcoreTrains(trip, stations);
       if (trains.length) return { trains, source: "Rail Core", stations: [...stations.values()], routeMatched: true };
+      console.warn("[trains] Rail Core returned no trains; labelled sample data used");
       return { trains: await sampleSafe(trip.from, trip.to), source: "Sample data", railcoreError: "empty" };
     } catch (e) {
       // labelled sample data where the route has it (PRD fallback)
-      return { trains: await sampleSafe(trip.from, trip.to), source: "Sample data", railcoreError: (e as Error).message.slice(0, 80) };
+      const msg = (e as Error).message.slice(0, 80);
+      console.warn(`[trains] Rail Core unavailable (${msg}); labelled sample data used`);
+      return { trains: await sampleSafe(trip.from, trip.to), source: "Sample data", railcoreError: msg };
     }
   }
   return { trains: await sampleTrains(trip.from, trip.to), source: "Sample data" };

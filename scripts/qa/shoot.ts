@@ -109,12 +109,18 @@ async function main() {
       await page.addStyleTag({ content: ".phone{height:auto!important;overflow:visible!important} main{position:relative!important;height:auto!important} main>div.min-h-0{overflow:visible!important}" });
       await page.waitForTimeout(400);
       await page.screenshot({ path: `${OUT}/05-booking-summary-1387.png`, fullPage: true });
-      await page.reload();
+      await page.goto(`${BASE}/chat`);
+      await page.waitForLoadState("networkidle");
+      await page.waitForTimeout(500);
       await cc(`await c.engine.handleTurn({ text: "Delhi se Varanasi, 20 December ko.", via: "chat" }); await c.engine.selectTrain("22436", "chat");`);
       await page.waitForURL("**/booking/summary");
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: /Confirm Demo Booking/ }).click();
+    await page.getByRole("button", { name: /Confirm Demo Booking/ }).click({ timeout: 8000 }).catch(async (e) => {
+      await page.screenshot({ path: `${OUT}/FAILED-confirm.png` });
+      console.log("state:", JSON.stringify(await page.evaluate(`(() => { const s = window.__cc.getState(); return { busy: s.busy, voice: s.voice, sheet: s.sheet, url: location.href }; })()`)));
+      throw e;
+    });
     await page.waitForURL("**/booking/confirmed");
     await page.waitForTimeout(1200);
     if (want("06")) await shot(page, "06-booking-confirmed", [844]);

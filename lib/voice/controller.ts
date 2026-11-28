@@ -1,10 +1,11 @@
 "use client";
 
-import { addMessage, handleTurn, replyLangFor, say, speakPhrase } from "../engine";
+import { addMessage, handleTurn, prefetchFor, replyLangFor, say, speakPhrase, today } from "../engine";
 import { logEvent } from "../events";
-import { detectLang } from "../nlu-local";
+import { debugNote, debugSet } from "../debug";
+import { detectLang, mergeTrip, parseLocal } from "../nlu-local";
 import { getState, setState } from "../store";
-import { stopSpeaking, unlockAudio } from "./player";
+import { onBeforeSpeak, stopSpeaking, unlockAudio } from "./player";
 import {
   cancelListening, clearTranscript, doneListening, isListening, isPaused, pauseListening, recognitionSupported, requestMic, resumeListening, startListening,
 } from "./recognizer";
@@ -15,9 +16,17 @@ function recLang(): "hi-IN" | "en-IN" {
   return getState().settings.replyLang === "en" ? "en-IN" : "hi-IN";
 }
 
-/** Mic tap from any screen. Asks for permission only now; stops any speech at once. */
+// Never record while speaking: any spoken reply first stops the recognizer.
+onBeforeSpeak(() => {
+  if (isListening()) {
+    cancelListening();
+    setState({ micLevel: 0, voice: getState().voice === "listening" ? "idle" : getState().voice });
+  }
+});
+
+/** Mic tap from any screen. Audio is unlocked inside the tap; the first tap of a visit speaks line 1 first. */
 export async function tapMic(nav: Nav) {
-  unlockAudio();
+  unlockAudio(); // synchronous, inside the tap (iPhone allows audio only from a gesture)
   if (isListening()) {
     stopSpeaking("mic");
     return finishListening();
@@ -28,6 +37,12 @@ export async function tapMic(nav: Nav) {
     setState({ micPermission: "unsupported", voice: "mic-denied", mode: "chat" });
     return micUnavailable(nav, true);
   }
+  if (!getState().firstMicDone) {
+    // first mic tap of the conversation: speak first ("Kahan chalna hai?"), then open the microphone when it finishes
+    setState({ firstMicDone: true, voice: "responding", transcript: "", interim: "", mode: "voice" });
+    nav("/assistant/listening");
+    await say("first_mic", {}, { via: "voice", lang: replyLangFor(getState().lastLang) });
+  }
   const perm = await requestMic();
   logEvent("mic_permission_result", { result: perm });
   if (perm !== "granted") {
@@ -35,15 +50,34 @@ export async function tapMic(nav: Nav) {
     return micUnavailable(nav, perm === "unsupported");
   }
   setState({ micPermission: "granted", mode: "voice" });
-  const s = getState();
-  if (!s.firstMicDone) {
-    setState({ firstMicDone: true, voice: "responding", transcript: "", interim: "" });
-    // Screen 3 opens at once; phrase 1 is spoken before listening starts (never while listening)
-    nav("/assistant/listening");
-    await say("first_mic", {}, { via: "voice", lang: replyLangFor(s.lastLang) });
-  }
   beginListening(nav);
 }
+
+/** The app's own recent reply coming back through the microphone is never treated as the traveller's words. */
+function isEcho(text: string): boolean {
+  const norm = (x: string) => x.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
+  const heard = norm(text);
+  if (heard.length < 2) return false;
+  const since = Date.now() - 60_000;
+  const recent = getState().messages.filter((m) => m.role === "assistant" && Date.parse(m.at) >= since);
+  return recent.some((m) => {
+    const said = new Set(norm(m.text));
+    const overlap = heard.filter((w) => said.has(w)).length / heard.length;
+    return overlap >= 0.7;
+  });
+}
+
+/** Route and date already complete: the end-of-speech pause can be shorter. */
+function completeTrip(text: string): boolean {
+  return completeKey(text) !== null;
+}
+
+function completeKey(text: string): string | null {
+  const t = mergeTrip(getState().trip, parseLocal(text, today()));
+  return t.from && t.to && t.date && t.from !== t.to ? `${t.from}|${t.to}|${t.date}|${t.classCode ?? ""}` : null;
+}
+
+let lastCompleteKey: string | null = null;
 
 const LOW = 0.5;
 
@@ -52,12 +86,31 @@ const LOW = 0.5;
 function beginListening(nav: Nav, lang: "hi-IN" | "en-IN" = recLang(), retried = false) {
   setState({ voice: "listening", transcript: "", interim: "", recovery: null, listenNote: retried ? (lang === "en-IN" ? "Listening again in English…" : "Hindi mein phir se sun rahi hoon…") : null });
   nav("/assistant/listening");
+  debugSet("recognizer", lang);
   const ok = startListening(lang, {
-    onInterim: (finalText, interim) => setState({ transcript: finalText, interim }),
+    isComplete: completeTrip,
+    onInterim: (finalText, interim) => {
+      setState({ transcript: finalText, interim });
+      // results can be ready by the time the pause ends. Only once the route and date have held for two updates
+      // in a row (a half-heard word is not searched), so the daily Rail Core quota is not spent on guesses.
+      const heard = `${finalText} ${interim}`.trim();
+      const key = completeKey(heard);
+      if (key && key === lastCompleteKey) prefetchFor(heard);
+      lastCompleteKey = key;
+    },
     onLevel: (level) => setState({ micLevel: level }),
     onFinal: (text, confidence) => {
       setState({ transcript: text, interim: "", micLevel: 0, listenNote: null });
-      const weak = !text.trim() || (confidence != null && confidence < LOW);
+      if (isEcho(text)) {
+        // the app's own voice came back through the microphone: never used as the traveller's words
+        debugNote("ignored an echo of the app's own voice");
+        setState({ transcript: "" });
+        if (!retried) return beginListening(nav, lang, true);
+        void handleTurn({ text: "", via: "voice", confidence: null });
+        return;
+      }
+      // nothing heard at all (8 s): straight to recovery. Words heard but unclear: listen once more in the other language.
+      const weak = Boolean(text.trim()) && confidence != null && confidence < LOW;
       if (weak && !retried) {
         void requestMic().then((perm) => (perm === "granted" ? beginListening(nav, lang === "hi-IN" ? "en-IN" : "hi-IN", true) : handleTurn({ text, via: "voice", confidence })));
         return;

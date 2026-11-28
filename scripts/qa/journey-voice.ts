@@ -28,7 +28,10 @@ import { chromium } from "playwright";
   console.log("voice C: results ✓");
   // select by voice
   await speak("Haan, pehla wala.");
-  await p.waitForURL("**/booking/summary", { timeout: 20000 });
+  await p.waitForURL("**/booking/summary", { timeout: 20000 }).catch(async (e) => {
+    console.log("at", p.url(), "|", (await p.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 900));
+    throw e;
+  });
   console.log("voice C: 'pehla wala' → summary ✓");
   await p.getByRole("button", { name: /Confirm Demo Booking/ }).click(); await p.waitForURL("**/booking/confirmed", { timeout: 20000 });
   console.log("voice C: confirmed", (await p.getByRole("button", { name: /CC-DEMO-\d{4}/ }).innerText()).trim());
@@ -39,4 +42,4 @@ import { chromium } from "playwright";
   console.log("voice B summary:", /Sunday, 27 Dec 2026/.test(txt) ? "27 Dec ✓" : "date ✗", /22436/.test(txt) ? "same train ✓" : "train ✗");
   console.log("page errors:", errs.length, errs.slice(0, 2));
   await b.close();
-})().catch((e) => { console.error("FAILED:", e.message.split("\n")[0]); process.exit(1); });
+})().catch(async (e) => { console.error("FAILED:", e.message.split("\n")[0]); process.exit(1); });

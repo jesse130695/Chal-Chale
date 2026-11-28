@@ -159,3 +159,16 @@ function todayFloor(): string {
   const ist = new Date(Date.now() + 5.5 * 3600 * 1000);
   return ist.toISOString().slice(0, 10);
 }
+
+/** City searches cover every station of the city (match=city): the route shows "Delhi (all)" for these. */
+const CITY_HUBS: Record<string, string> = { NDLS: "Delhi", CSMT: "Mumbai" };
+
+/** One route label for every screen: "Delhi (all)" for a whole-city search, else the station code. */
+export function routeCode(code: string): string {
+  return CITY_HUBS[code] ? `${CITY_HUBS[code]} (all)` : code;
+}
+
+/** Longer form for the results route line: "Delhi (all)" or "Aligarh Jn (ALJN)". */
+export function routeName(code: string): string {
+  return CITY_HUBS[code] ? `${CITY_HUBS[code]} (all)` : `${station(code).name} (${code})`;
+}

@@ -21,7 +21,12 @@ type SpeechResultEvent = {
   results: ArrayLike<{ isFinal: boolean; 0: { transcript: string; confidence: number }; length: number }>;
 };
 
+/** End-of-speech detection in the app (iOS WebKit keeps the session open on silence and never ends it). */
+export const ENDPOINT = { quietMs: 1200, quietCompleteMs: 800, noSpeechMs: 8000, maxSpeechMs: 10000 };
+
 export interface RecognizerHandlers {
+  /** true when the words so far already hold everything needed (from, to and date): submit after a shorter pause */
+  isComplete?: (text: string) => boolean;
   onInterim: (finalText: string, interim: string) => void;
   onFinal: (finalText: string, confidence: number | null) => void; // called once when listening ends
   onError: (kind: "denied" | "no-speech" | "network" | "unsupported" | "aborted" | "other") => void;
@@ -44,6 +49,40 @@ let confidences: number[] = [];
 let handlers: RecognizerHandlers | null = null;
 let ended = false;
 let paused = false;
+let quietTimer: ReturnType<typeof setTimeout> | null = null;
+let noSpeechTimer: ReturnType<typeof setTimeout> | null = null;
+let maxTimer: ReturnType<typeof setTimeout> | null = null; // hard cap once words have started
+let generation = 0; // callbacks from an older session are ignored
+
+function clearTimers() {
+  if (quietTimer) clearTimeout(quietTimer);
+  if (noSpeechTimer) clearTimeout(noSpeechTimer);
+  if (maxTimer) clearTimeout(maxTimer);
+  quietTimer = null;
+  noSpeechTimer = null;
+  maxTimer = null;
+}
+
+/** Restart the silence timer after every new word. */
+function armEndpoint() {
+  if (quietTimer) clearTimeout(quietTimer);
+  if (noSpeechTimer) { clearTimeout(noSpeechTimer); noSpeechTimer = null; }
+  const text = `${finalText} ${interimText}`.trim();
+  if (!text || paused) return;
+  const wait = handlers?.isComplete?.(text) ? ENDPOINT.quietCompleteMs : ENDPOINT.quietMs;
+  const gen = generation;
+  const lastWordAt = Date.now();
+  if (!maxTimer) maxTimer = setTimeout(() => { if (gen === generation && !ended && !paused) { debugMark("speechEnd", Date.now()); finishNow(); } }, ENDPOINT.maxSpeechMs);
+  quietTimer = setTimeout(() => {
+    if (gen !== generation || ended || paused) return;
+    debugMark("speechEnd", lastWordAt);
+    finishNow();
+  }, wait);
+}
+
+function debugMark(k: string, at: number) {
+  try { (window as unknown as { __ccMark?: (k: string, at?: number) => void }).__ccMark?.(k, at); } catch { /* debug only */ }
+}
 
 export async function checkPermission(): Promise<"granted" | "denied" | "prompt" | "unknown"> {
   try {
@@ -68,6 +107,7 @@ export async function requestMic(): Promise<"granted" | "denied" | "unsupported"
 
 function startLevel(h: RecognizerHandlers) {
   if (!stream) return;
+  if (ctx) { void ctx.close().catch(() => undefined); ctx = null; }
   try {
     ctx = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
     const src = ctx.createMediaStreamSource(stream);
@@ -107,6 +147,9 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
     rec = null;
   }
   if (raf) cancelAnimationFrame(raf);
+  clearTimers();
+  generation += 1;
+  const gen = generation;
   handlers = h;
   finalText = "";
   interimText = "";
@@ -119,23 +162,27 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
   rec.interimResults = true;
   rec.maxAlternatives = 1;
   rec.onresult = (e) => {
+    if (gen !== generation || ended) return;
     let interim = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const r = e.results[i];
       if (r.isFinal) {
         finalText = `${finalText} ${r[0].transcript}`.trim();
+        // iOS WebKit reports confidence 0 (unknown): only real values count
         if (typeof r[0].confidence === "number" && r[0].confidence > 0) confidences.push(r[0].confidence);
       } else interim += r[0].transcript;
     }
     interimText = interim.trim();
     h.onInterim(finalText, interimText);
+    armEndpoint();
   };
   rec.onerror = (e) => {
+    if (gen !== generation || ended) return;
     const kind = e.error === "not-allowed" || e.error === "service-not-allowed" ? "denied" : e.error === "no-speech" ? "no-speech" : e.error === "network" ? "network" : e.error === "aborted" ? "aborted" : "other";
     if (kind !== "aborted") h.onError(kind);
   };
   rec.onend = () => {
-    if (paused) return;
+    if (gen !== generation || paused) return;
     finish();
   };
   try {
@@ -144,13 +191,25 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
     h.onError("other");
     return false;
   }
+  // nothing said at all: end the session after 8 s (recovery screen)
+  noSpeechTimer = setTimeout(() => { if (gen === generation && !ended && !`${finalText}${interimText}`.trim()) finishNow(); }, ENDPOINT.noSpeechMs);
   startLevel(h);
   return true;
+}
+
+/** Stop the recognizer now and deliver the words heard so far (end of speech detected by the app). */
+function finishNow() {
+  clearTimers();
+  const r = rec;
+  rec = null;
+  if (r) { r.onend = null; r.onresult = null; r.onerror = null; try { r.abort(); } catch { /* ignore */ } }
+  finish();
 }
 
 function finish() {
   if (ended) return;
   ended = true;
+  clearTimers();
   const text = `${finalText} ${interimText}`.trim();
   const conf = confidences.length ? confidences.reduce((a, b) => a + b, 0) / confidences.length : null;
   const h = handlers;
@@ -161,50 +220,27 @@ function finish() {
 /** Pause: stop the recogniser but keep the transcript. */
 export function pauseListening() {
   paused = true;
+  clearTimers();
   try { rec?.stop(); } catch { /* ignore */ }
 }
 
-/** Resume after a pause, appending to the same transcript. */
+/** Resume after a pause, appending to the same transcript (same endpointing as a fresh session). */
 export function resumeListening(lang: "hi-IN" | "en-IN") {
   if (!handlers) return;
-  const keep = finalText;
+  const keepFinal = `${finalText} ${interimText}`.trim();
   const h = handlers;
-  const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
-  const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
-  if (!Ctor) return;
-  paused = false;
-  rec = new Ctor();
-  rec.lang = lang;
-  rec.continuous = true;
-  rec.interimResults = true;
-  rec.onresult = (e) => {
-    let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const r = e.results[i];
-      if (r.isFinal) {
-        finalText = `${finalText} ${r[0].transcript}`.trim();
-        if (r[0].confidence > 0) confidences.push(r[0].confidence);
-      } else interim += r[0].transcript;
-    }
-    interimText = interim.trim();
-    h.onInterim(finalText, interimText);
-  };
-  rec.onerror = (e) => { if (e.error !== "aborted") h.onError(e.error === "not-allowed" ? "denied" : "other"); };
-  rec.onend = () => { if (!paused) finish(); };
-  finalText = keep;
-  try { rec.start(); } catch { /* ignore */ }
+  const keptConf = confidences.slice();
+  if (!startListening(lang, h)) return;
+  finalText = keepFinal;
+  confidences = keptConf;
+  h.onInterim(finalText, "");
 }
 
-/** Done: stop and deliver the final transcript. */
+/** Done (✓, optional shortcut): stop and deliver the words heard so far, at once. */
 export function doneListening() {
-  if (paused) {
-    paused = false;
-    finish();
-    return;
-  }
-  try { rec?.stop(); } catch { finish(); }
-  // some engines never fire onend after stop(); make sure the turn completes quickly
-  setTimeout(() => finish(), 400);
+  paused = false;
+  debugMark("speechEnd", Date.now());
+  finishNow();
 }
 
 export function clearTranscript() {
@@ -214,9 +250,11 @@ export function clearTranscript() {
   handlers?.onInterim("", "");
 }
 
-/** Cancel without delivering (back button, navigation). */
+/** Cancel without delivering (back button, navigation, and before the app speaks). */
 export function cancelListening() {
   ended = true;
+  clearTimers();
+  generation += 1;
   stopAll(true);
 }
 
