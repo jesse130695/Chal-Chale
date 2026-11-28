@@ -5,6 +5,9 @@
 import { addDays, parseISODate } from "./format";
 import { STATIONS, station } from "./sample-data";
 import { placeDistance } from "./phonetic";
+import { MORE_STATIONS } from "./stations-more";
+
+const MORE_CODES = new Set(MORE_STATIONS.map((x) => x.code));
 import type { ClassCode, ReplyLang, Trip } from "./types";
 
 export type Intent =
@@ -87,7 +90,8 @@ function bestPlaces(heard: string): { code: string; d: number }[] {
       const d = placeDistance(heard, a);
       if (d < best) best = d;
     }
-    byCode.set(st.code, best);
+    // busier stations are likelier when two medium matches are close (Varanasi before Vasco for "वसी")
+    byCode.set(st.code, MORE_CODES.has(st.code) || best <= SURE ? best : Math.max(SURE + 0.01, best - 0.08)); // ranking only: never turns a medium match into a sure one
   }
   return [...byCode.entries()].map(([code, d]) => ({ code, d })).sort((x, y) => x.d - y.d);
 }
@@ -104,7 +108,7 @@ function roleAt(text: string, start: number, end: number): "from" | "to" | null 
   const after = text.slice(end, end + 14).toLowerCase();
   const before = text.slice(Math.max(0, start - 8), start).toLowerCase();
   if (/^\s*(se|से|say)(?![\p{L}\p{M}])/u.test(after) || /from\s*$/.test(before)) return "from";
-  if (/(^|\s)(se|से|to)\s*$/u.test(before) || /^\s*(ke liye|tak|jaana|jana|jaana|chalna|को|के लिए|तक|जाना)/u.test(after)) return "to";
+  if (/(^|\s)(se|से|to|तो|टू|tak)\s*$/u.test(before) || /^\s*(ke liye|tak|jaana|jana|jaana|chalna|को|के लिए|तक|जाना)/u.test(after)) return "to";
   return null;
 }
 
@@ -210,7 +214,7 @@ export function parseLocal(input: string, today: string): LocalParse {
   const fromMarker = (h: StationHit) => {
     const after = text.slice(h.end, h.end + 8).toLowerCase();
     const before = text.slice(Math.max(0, h.start - 6), h.start).toLowerCase();
-    return /^\s*(se|से|say)\b/.test(after) || /from\s*$/.test(before);
+    return /^\s*(se|से|say)(?![\p{L}\p{M}])/u.test(after) || /^\s*(to|तो|टू)\s+\S/u.test(after) || /from\s*$/.test(before);
   };
   const toMarker = (h: StationHit) => {
     const after = text.slice(h.end, h.end + 12).toLowerCase();
@@ -222,7 +226,8 @@ export function parseLocal(input: string, today: string): LocalParse {
     if (fromMarker(b) || toMarker(a)) { out.from = b.code; out.to = a.code; } else { out.from = a.code; out.to = b.code; }
   } else if (hits.length === 1) {
     const h = hits[0];
-    if (fromMarker(h)) out.from = h.code; else out.to = h.code;
+    // the other end is a misheard or unknown place in the destination position: this one is the origin
+    if (fromMarker(h) || unsure?.role === "to" || unknown?.role === "to") out.from = h.code; else out.to = h.code;
   }
   for (const h of hits) out.highlights.push({ start: h.start, end: h.end, kind: "station", fix: h.exact ? undefined : station(h.code).city });
   for (const h of hits) if (!h.exact) (out.corrected ??= {})[out.from === h.code ? "from" : "to"] = h.heard ?? "";
@@ -304,10 +309,14 @@ export function parseLocal(input: string, today: string): LocalParse {
 
 /** Merge newly heard slots into the trip without losing what was already said. */
 export function mergeTrip(trip: Trip, p: Partial<LocalParse>): Trip {
+  let from = p.from ?? trip.from;
+  let to = p.to ?? trip.to;
+  // never the same station at both ends: the newly heard one wins, the old one is dropped
+  if (from && from === to) { if (p.to) from = p.from && p.from !== p.to ? p.from : undefined; else to = undefined; }
   return {
     ...trip,
-    from: p.from ?? trip.from,
-    to: p.to ?? trip.to,
+    from,
+    to,
     date: p.date ?? trip.date,
     classCode: p.classCode ?? trip.classCode,
     passengers: p.passengers ?? trip.passengers,

@@ -103,6 +103,8 @@ function bestAlternative(text: string, alternatives?: string[]): string {
 
 /** Route and date already complete: the end-of-speech pause can be shorter. */
 function completeTrip(text: string): boolean {
+  // a yes/no to "Varanasi?" is a complete answer: the shorter pause applies
+  if (getState().pending?.slot === "station-confirm" && /^(haan|haa|ha|han|yes|ji|nahi|nahin|no|हाँ|हां|जी|नहीं|ना)(?![\p{L}\p{M}])/iu.test(text.trim())) return true;
   return completeKey(text) !== null;
 }
 

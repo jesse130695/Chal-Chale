@@ -52,3 +52,23 @@ describe("the four Delhi → Aligarh sentences", () => {
 describe("sound-alike key", () => {
   it("Roman and Devanagari share a key", () => expect(soundKey("वाराणसी")).toBe(soundKey("varanasi")));
 });
+
+describe("iPhone hi-IN mishearings from the screen recording", () => {
+  for (const s of ["दिल्ली तो वसी", "दिल्ली तो वसी कल", "Delhi to varsi", "दिल्ली से वसी जाना है"]) {
+    it(`${s} → Delhi, then "Varanasi?"`, () => {
+      const p = parseLocal(s, T);
+      expect(p.from).toBe("NDLS");
+      expect(p.to ?? p.confirmStation?.code).toBe("BSB");
+    });
+  }
+  it("never the same station at both ends", async () => {
+    const { mergeTrip } = await import("../lib/nlu-local");
+    const t = mergeTrip({ from: "NDLS", to: "BSB", passengers: 1, quota: "GN" }, parseLocal("दिल्ली", T));
+    expect(t.from === t.to).toBe(false);
+  });
+});
+
+describe("more cities by their Hindi names", () => {
+  const cases: [string, string][] = [["दिल्ली से जबलपुर", "JBP"], ["दिल्ली से लुधियाना", "LDH"], ["दिल्ली से कोटा", "KOTA"], ["दिल्ली से उज्जैन", "UJN"], ["दिल्ली से ऋषिकेश", "YNRK"], ["दिल्ली से जमशेदपुर", "TATA"], ["दिल्ली से सिलीगुड़ी", "NJP"], ["दिल्ली से तिरुपति", "TPTY"], ["दिल्ली से शिर्डी", "SNSI"], ["दिल्ली से मुगलसराय", "DDU"]];
+  for (const [s, code] of cases) it(s, () => expect(parseLocal(s, T).to).toBe(code));
+});

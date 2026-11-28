@@ -114,7 +114,7 @@ export function unlockAudio(opts: { skipElement?: boolean; skipSynth?: boolean }
           if ((e as { name?: string }).name === "AbortError") return; // a spoken line took over the element: fine
           debugSet("audioUnlocked", `no: ${errText(e)}`);
           log(`unlock play() rejected: ${errText(e)}`);
-          if ((e as { name?: string }).name === "NotAllowedError") problem("audio blocked by the browser");
+          // the silent unlock being refused is not a spoken line failing: no banner (the line itself falls back)
         },
       );
     } catch (e) {

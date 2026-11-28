@@ -413,7 +413,11 @@ export async function handleTurn(input: TurnInput) {
     // Voice: nothing heard, or recognition confidence too low → recovery (screen 7), two in a row → typing
     if (via === "voice" && !input.structured) {
       const captured = input.text.trim();
-      const low = !captured || (input.confidence != null && input.confidence < LOW_CONFIDENCE);
+      // low recognizer confidence alone is not "not understood": if the words name a place, a date or a clear
+      // request, carry on (iOS often reports low confidence for Hindi words it got right)
+      const lp = captured ? parseLocal(captured, today()) : null;
+      const usable = Boolean(lp && (lp.from || lp.to || lp.date || lp.confirmStation || lp.unknownPlace || lp.intent !== "unknown"));
+      const low = !captured || (!usable && input.confidence != null && input.confidence < LOW_CONFIDENCE);
       if (low) {
         const lang = replyLangFor(captured ? detectLang(captured) : s0.lastLang);
         const turns = s0.lowConfidenceTurns + 1;
@@ -468,8 +472,8 @@ export async function handleTurn(input: TurnInput) {
 
     // answer to "Varanasi?" (medium-confidence station): Haan → use it, Nahi → ask which city with 3 closest
     if (pend?.slot === "station-confirm") {
-      const yes = local.intent === "confirm" || /^(haan|haa|ha|han|yes|yeah|ji|sahi|हाँ|हां|जी)\b/iu.test(input.text.trim());
-      const no = local.intent === "deny" || /^(nahi|nahin|no|nope|galat|नहीं|ना)\b/iu.test(input.text.trim());
+      const yes = local.intent === "confirm" || /^(haan|haa|ha|han|yes|yeah|ji|sahi|हाँ|हां|जी)(?![\p{L}\p{M}])/iu.test(input.text.trim());
+      const no = local.intent === "deny" || /^(nahi|nahin|no|nope|galat|नहीं|ना)(?![\p{L}\p{M}])/iu.test(input.text.trim());
       if (yes || no) {
         showUser();
         if (yes) {
@@ -494,6 +498,9 @@ export async function handleTurn(input: TurnInput) {
       setState({ trip: { ...localTrip, trainNumber: undefined, seatId: undefined }, lastLang: llang });
       const c = local.confirmStation;
       setState({ pending: { slot: "station-confirm", code: c.code, role: c.role, heard: c.heard } });
+      // most answers are "haan": start that search now, so the results are ready when the traveller says it
+      const guess = { ...localTrip, [c.role]: c.code, trainNumber: undefined, seatId: undefined } as Trip;
+      if (guess.from && guess.to && guess.date && guess.from !== guess.to) void fetchTrains(guess).catch(() => undefined);
       debugMark("questionShown");
       await sayText(`${station(c.code).city}?`, via, llang, { kind: "station-confirm", data: { code: c.code, role: c.role } });
       return;
@@ -511,6 +518,12 @@ export async function handleTurn(input: TurnInput) {
       }
     }
 
+    // a place in the origin/destination position that matches nothing: ask now with the 3 closest (no model wait)
+    if (local.intent === "trip" && local.unknownPlace && !localTrip[local.unknownPlace.role]) {
+      showUser();
+      setState({ trip: { ...localTrip, trainNumber: undefined, seatId: undefined }, lastLang: llang });
+      return await askWhichCity(local.unknownPlace.role, local.unknownPlace.nearest, via, llang);
+    }
     // Fast path: the lexicon filled from, to and date (or recognised a clear request) → no model call at all.
     if (spec) {
       setState({ lastLang: llang, lowConfidenceTurns: 0, recovery: null });

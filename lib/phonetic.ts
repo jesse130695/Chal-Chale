@@ -48,5 +48,14 @@ export function placeDistance(heard: string, alias: string): number {
   const kh = soundKey(heard);
   const ka = soundKey(alias);
   const sound = kh && ka ? lev(kh, ka) / Math.max(kh.length, ka.length, 1) : 1;
-  return Math.min(spell, sound * 0.9);
+  let best = Math.min(spell, sound * 0.9);
+  // clipped words ("वसी" for वाराणसी, "varsi"): same first and last sound and the heard sounds in order
+  if (kh.length >= 2 && ka.length >= 3 && kh[0] === ka[0] && kh.at(-1) === ka.at(-1) && isSubsequence(kh, ka)) best = Math.min(best, 0.35);
+  return best;
+}
+
+function isSubsequence(a: string, b: string) {
+  let i = 0;
+  for (const ch of b) if (ch === a[i]) i++;
+  return i === a.length;
 }

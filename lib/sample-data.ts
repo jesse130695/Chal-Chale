@@ -1,4 +1,5 @@
 import { STATION_VARIANTS } from "./station-variants";
+import { MORE_STATIONS } from "./stations-more";
 import type { Station, Train, Traveller } from "./types";
 
 // SAMPLE DATA. Times, fares and seat statuses are illustrative, follow the reference screens and are
@@ -62,6 +63,9 @@ export const STATIONS: Station[] = [
   { code: "SDAH", name: "Sealdah", city: "Kolkata", hi: "सियालदह", aliases: ["sealdah", "sdah", "सियालदह"] },
   { code: "GZB", name: "Ghaziabad", city: "Ghaziabad", hi: "गाज़ियाबाद", aliases: ["ghaziabad", "gzb", "गाज़ियाबाद", "गाजियाबाद"] },
 ];
+
+// more cities with their Hindi names (lib/stations-more.ts)
+for (const st of MORE_STATIONS) if (!STATIONS.some((x) => x.code === st.code)) STATIONS.push(st);
 
 // spoken variants, old names and common mishearings (lib/station-variants.ts)
 for (const st of STATIONS) {
