@@ -3,20 +3,83 @@ import type { Station, Train, Traveller } from "./types";
 // SAMPLE DATA. Times, fares and seat statuses are illustrative, follow the reference screens and are
 // not checked against the live railway timetable. Every train carries source "Sample data".
 
+// Station lexicon: Roman, Devanagari and station-code forms for each city (Delhi covers the Delhi stations through
+// Rail Core's city match). Anything not listed is resolved on the server through the Rail Core stations search.
 export const STATIONS: Station[] = [
-  { code: "NDLS", name: "New Delhi", city: "Delhi", aliases: ["new delhi", "delhi", "dilli", "dehli", "dilli se", "ndls", "nai dilli", "नई दिल्ली", "दिल्ली", "दिल्ली से"] },
-  { code: "BSB", name: "Varanasi Jn", city: "Varanasi", aliases: ["varanasi", "varanasee", "banaras", "benaras", "banaras", "benares", "kashi", "bsb", "वाराणसी", "बनारस", "काशी"] },
-  { code: "CSMT", name: "Mumbai CSMT", city: "Mumbai", aliases: ["mumbai", "bombay", "bambai", "cst", "csmt", "मुंबई", "बम्बई"] },
-  { code: "PUNE", name: "Pune Jn", city: "Pune", aliases: ["pune", "poona", "puna", "पुणे"] },
-  { code: "MAO", name: "Madgaon", city: "Goa", aliases: ["goa", "madgaon", "margao", "गोवा", "मडगांव"] },
-  { code: "SBC", name: "KSR Bengaluru", city: "Bangalore", aliases: ["bangalore", "bengaluru", "banglore", "sbc", "बेंगलुरु", "बंगलौर"] },
-  { code: "MAS", name: "Chennai Central", city: "Chennai", aliases: ["chennai", "madras", "mas", "चेन्नई"] },
+  { code: "NDLS", name: "New Delhi", city: "Delhi", hi: "दिल्ली", aliases: ["new delhi", "delhi", "dilli", "dehli", "nai dilli", "ndls", "delhi junction", "old delhi", "dli", "nizamuddin", "hazrat nizamuddin", "nzm", "anand vihar", "anvt", "दिल्ली", "नई दिल्ली", "देहली", "पुरानी दिल्ली", "निज़ामुद्दीन", "आनंद विहार"] },
+  { code: "BSB", name: "Varanasi Jn", city: "Varanasi", hi: "वाराणसी", aliases: ["varanasi", "varanasee", "banaras", "benaras", "benares", "kashi", "bsb", "वाराणसी", "बनारस", "काशी"] },
+  { code: "CSMT", name: "Mumbai CSMT", city: "Mumbai", hi: "मुंबई", aliases: ["mumbai", "bombay", "bambai", "cst", "csmt", "mumbai central", "dadar", "ltt", "मुंबई", "बम्बई", "बंबई"] },
+  { code: "PUNE", name: "Pune Jn", city: "Pune", hi: "पुणे", aliases: ["pune", "poona", "puna", "पुणे"] },
+  { code: "MAO", name: "Madgaon", city: "Goa", hi: "गोवा", aliases: ["goa", "madgaon", "margao", "mao", "गोवा", "मडगांव"] },
+  { code: "SBC", name: "KSR Bengaluru", city: "Bangalore", hi: "बेंगलुरु", aliases: ["bangalore", "bengaluru", "banglore", "sbc", "ksr bengaluru", "बेंगलुरु", "बंगलौर", "बैंगलोर", "बेंगलूरु"] },
+  { code: "MAS", name: "Chennai Central", city: "Chennai", hi: "चेन्नई", aliases: ["chennai", "madras", "mas", "चेन्नई", "मद्रास"] },
+  { code: "ALJN", name: "Aligarh Jn", city: "Aligarh", hi: "अलीगढ़", aliases: ["aligarh", "aligad", "aligarh junction", "aljn", "अलीगढ़", "अलीगढ"] },
+  { code: "AGC", name: "Agra Cantt", city: "Agra", hi: "आगरा", aliases: ["agra", "agra cantt", "agra cantonment", "agc", "आगरा"] },
+  { code: "LKO", name: "Lucknow", city: "Lucknow", hi: "लखनऊ", aliases: ["lucknow", "lakhnau", "lko", "lucknow charbagh", "लखनऊ", "लखनउ"] },
+  { code: "CNB", name: "Kanpur Central", city: "Kanpur", hi: "कानपुर", aliases: ["kanpur", "cnb", "kanpur central", "कानपुर"] },
+  { code: "PRYJ", name: "Prayagraj Jn", city: "Prayagraj", hi: "प्रयागराज", aliases: ["prayagraj", "allahabad", "pryj", "प्रयागराज", "इलाहाबाद"] },
+  { code: "JP", name: "Jaipur Jn", city: "Jaipur", hi: "जयपुर", aliases: ["jaipur", "pink city", "जयपुर"] },
+  { code: "PNBE", name: "Patna Jn", city: "Patna", hi: "पटना", aliases: ["patna", "pnbe", "पटना"] },
+  { code: "HWH", name: "Howrah Jn", city: "Kolkata", hi: "कोलकाता", aliases: ["kolkata", "calcutta", "howrah", "hwh", "sealdah", "कोलकाता", "हावड़ा", "कलकत्ता"] },
+  { code: "BPL", name: "Bhopal Jn", city: "Bhopal", hi: "भोपाल", aliases: ["bhopal", "bpl", "भोपाल"] },
+  { code: "ADI", name: "Ahmedabad Jn", city: "Ahmedabad", hi: "अहमदाबाद", aliases: ["ahmedabad", "amdavad", "adi", "अहमदाबाद"] },
+  { code: "SC", name: "Secunderabad Jn", city: "Hyderabad", hi: "हैदराबाद", aliases: ["hyderabad", "secunderabad", "hyd", "हैदराबाद", "सिकंदराबाद"] },
+  { code: "ASR", name: "Amritsar Jn", city: "Amritsar", hi: "अमृतसर", aliases: ["amritsar", "asr", "अमृतसर"] },
+  { code: "CDG", name: "Chandigarh", city: "Chandigarh", hi: "चंडीगढ़", aliases: ["chandigarh", "cdg", "चंडीगढ़", "चंडीगढ"] },
+  { code: "DDN", name: "Dehradun", city: "Dehradun", hi: "देहरादून", aliases: ["dehradun", "ddn", "देहरादून"] },
+  { code: "HW", name: "Haridwar Jn", city: "Haridwar", hi: "हरिद्वार", aliases: ["haridwar", "hardwar", "हरिद्वार"] },
+  { code: "GKP", name: "Gorakhpur Jn", city: "Gorakhpur", hi: "गोरखपुर", aliases: ["gorakhpur", "gkp", "गोरखपुर"] },
+  { code: "AY", name: "Ayodhya Dham Jn", city: "Ayodhya", hi: "अयोध्या", aliases: ["ayodhya", "ayodhya dham", "अयोध्या"] },
+  { code: "MTJ", name: "Mathura Jn", city: "Mathura", hi: "मथुरा", aliases: ["mathura", "mtj", "vrindavan", "मथुरा", "वृंदावन"] },
+  { code: "VGLJ", name: "Jhansi", city: "Jhansi", hi: "झांसी", aliases: ["jhansi", "vglj", "झांसी", "झाँसी"] },
+  { code: "GWL", name: "Gwalior", city: "Gwalior", hi: "ग्वालियर", aliases: ["gwalior", "gwl", "ग्वालियर"] },
+  { code: "INDB", name: "Indore Jn", city: "Indore", hi: "इंदौर", aliases: ["indore", "indb", "इंदौर"] },
+  { code: "NGP", name: "Nagpur", city: "Nagpur", hi: "नागपुर", aliases: ["nagpur", "ngp", "नागपुर"] },
+  { code: "ST", name: "Surat", city: "Surat", hi: "सूरत", aliases: ["surat", "सूरत"] },
+  { code: "BRC", name: "Vadodara Jn", city: "Vadodara", hi: "वडोदरा", aliases: ["vadodara", "baroda", "brc", "वडोदरा", "बड़ौदा"] },
+  { code: "BBS", name: "Bhubaneswar", city: "Bhubaneswar", hi: "भुवनेश्वर", aliases: ["bhubaneswar", "bhubaneshwar", "bbs", "भुवनेश्वर"] },
+  { code: "PURI", name: "Puri", city: "Puri", hi: "पुरी", aliases: ["puri", "पुरी"] },
+  { code: "GHY", name: "Guwahati", city: "Guwahati", hi: "गुवाहाटी", aliases: ["guwahati", "gauhati", "ghy", "गुवाहाटी"] },
+  { code: "RNC", name: "Ranchi", city: "Ranchi", hi: "रांची", aliases: ["ranchi", "rnc", "रांची", "राँची"] },
+  { code: "JAT", name: "Jammu Tawi", city: "Jammu", hi: "जम्मू", aliases: ["jammu", "jammu tawi", "jat", "जम्मू"] },
+  { code: "SVDK", name: "Shri Mata Vaishno Devi Katra", city: "Katra", hi: "कटरा", aliases: ["katra", "vaishno devi", "svdk", "कटरा", "वैष्णो देवी"] },
+  { code: "UDZ", name: "Udaipur City", city: "Udaipur", hi: "उदयपुर", aliases: ["udaipur", "udz", "उदयपुर"] },
+  { code: "JU", name: "Jodhpur Jn", city: "Jodhpur", hi: "जोधपुर", aliases: ["jodhpur", "जोधपुर"] },
+  { code: "AII", name: "Ajmer Jn", city: "Ajmer", hi: "अजमेर", aliases: ["ajmer", "aii", "अजमेर"] },
+  { code: "ERS", name: "Ernakulam Jn", city: "Kochi", hi: "कोच्चि", aliases: ["kochi", "cochin", "ernakulam", "ers", "कोच्चि", "कोचीन", "एर्नाकुलम"] },
+  { code: "TVC", name: "Thiruvananthapuram Central", city: "Thiruvananthapuram", hi: "तिरुवनंतपुरम", aliases: ["thiruvananthapuram", "trivandrum", "tvc", "तिरुवनंतपुरम", "त्रिवेंद्रम"] },
+  { code: "MYS", name: "Mysuru Jn", city: "Mysuru", hi: "मैसूर", aliases: ["mysuru", "mysore", "mys", "मैसूर", "मैसूरु"] },
+  { code: "CBE", name: "Coimbatore Jn", city: "Coimbatore", hi: "कोयंबटूर", aliases: ["coimbatore", "cbe", "कोयंबटूर"] },
+  { code: "MDU", name: "Madurai Jn", city: "Madurai", hi: "मदुरै", aliases: ["madurai", "mdu", "मदुरै"] },
+  { code: "VSKP", name: "Visakhapatnam", city: "Visakhapatnam", hi: "विशाखापत्तनम", aliases: ["visakhapatnam", "vizag", "vskp", "विशाखापत्तनम"] },
+  { code: "BZA", name: "Vijayawada Jn", city: "Vijayawada", hi: "विजयवाड़ा", aliases: ["vijayawada", "bza", "विजयवाड़ा"] },
+  { code: "R", name: "Raipur Jn", city: "Raipur", hi: "रायपुर", aliases: ["raipur", "रायपुर"] },
+  { code: "BE", name: "Bareilly", city: "Bareilly", hi: "बरेली", aliases: ["bareilly", "बरेली"] },
+  { code: "MTC", name: "Meerut City", city: "Meerut", hi: "मेरठ", aliases: ["meerut", "mtc", "मेरठ"] },
+  { code: "MB", name: "Moradabad", city: "Moradabad", hi: "मुरादाबाद", aliases: ["moradabad", "मुरादाबाद"] },
+  { code: "GZB", name: "Ghaziabad", city: "Ghaziabad", hi: "गाज़ियाबाद", aliases: ["ghaziabad", "gzb", "गाज़ियाबाद", "गाजियाबाद"] },
 ];
 
+// Stations learnt at run time (Rail Core results and station search); never throws for an unknown code.
+const EXTRA = new Map<string, Station>();
+
+export function registerStations(list: { code: string; name: string; city: string; hi?: string }[] | undefined | null) {
+  for (const s of list ?? []) {
+    if (!s?.code || STATIONS.some((x) => x.code === s.code)) continue;
+    EXTRA.set(s.code, { code: s.code, name: s.name || s.code, city: s.city || s.name || s.code, hi: s.hi, aliases: [] });
+  }
+}
+
+export function learnedStations(): { code: string; name: string; city: string; hi?: string }[] {
+  return [...EXTRA.values()].map(({ code, name, city, hi }) => ({ code, name, city, hi }));
+}
+
 export function station(code: string): Station {
-  const s = STATIONS.find((x) => x.code === code);
-  if (!s) throw new Error(`Unknown station ${code}`);
-  return s;
+  return STATIONS.find((x) => x.code === code) ?? EXTRA.get(code) ?? { code, name: code, city: code, aliases: [] };
+}
+
+export function isKnownStation(code: string | undefined | null): boolean {
+  return Boolean(code && (STATIONS.some((x) => x.code === code) || EXTRA.has(code)));
 }
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];

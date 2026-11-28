@@ -14,6 +14,7 @@ export interface Station {
   code: string;
   name: string; // display name, e.g. "New Delhi"
   city: string; // "Delhi"
+  hi?: string; // Devanagari city name for Hindi replies
   aliases: string[]; // spoken and phonetic variants, lower case
 }
 

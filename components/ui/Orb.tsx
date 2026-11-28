@@ -30,14 +30,15 @@ function IdleOrb({ size, state, level }: { size: number | string; state: OrbStat
       {/* soft purple glow below the frame */}
       <div
         aria-hidden
-        className="pointer-events-none absolute left-1/2"
+        className="pointer-events-none absolute"
         style={{
+          left: "-2.5%",
           width: "105%",
           height: "42%",
           bottom: "-16%",
           background: "radial-gradient(50% 50% at 50% 50%, rgba(140,120,245,.55) 0%, rgba(160,140,250,.26) 45%, rgba(170,150,250,0) 75%)",
           filter: "blur(6px)",
-          transform: `translateX(-50%) scale(${1 + lvl * 0.12})`,
+          transform: `scale(${1 + lvl * 0.12})`,
           opacity: state === "processing" ? 1 : 0.9,
           animation: state === "processing" ? "orb-pulse 1.6s ease-in-out infinite" : undefined,
         }}

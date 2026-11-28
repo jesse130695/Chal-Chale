@@ -3,6 +3,7 @@ import { understandWithGemini } from "@/lib/server/gemini";
 import { parseLocal } from "@/lib/nlu-local";
 import { dateParts, todayIST } from "@/lib/format";
 import { STATIONS } from "@/lib/sample-data";
+import { lexiconRef, resolveStation, type StationRef } from "@/lib/server/stations";
 import { MAX_SPOKEN_WORDS, renderPhrase, wordCount, type PhraseId } from "@/lib/voice/phrases";
 import type { ClassCode, ReplyLang, Trip } from "@/lib/types";
 
@@ -45,10 +46,20 @@ export async function POST(req: NextRequest) {
   // Grounding: only lexicon station codes, real future dates, known classes. The lexicon parse wins where it matched,
   // because it is deterministic; the model fills what the lexicon could not read.
   const code = (c: string | null | undefined) => (c && STATIONS.some((s) => s.code === c) ? c : undefined);
+  // places the lexicon does not know are resolved through the Rail Core stations search (cached), in parallel
+  const [fromRef, toRef] = await Promise.all([
+    local.from || code(model.from) ? null : resolveStation(model.from_place || model.from),
+    local.to || code(model.to) ? null : resolveStation(model.to_place || model.to),
+  ]);
+  const stationRefs: StationRef[] = [];
   const date = (d: string | null | undefined) => (d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && d >= today ? d : undefined);
   const slots: Partial<Trip> = {};
-  const from = local.from ?? code(model.from);
-  const to = local.to ?? code(model.to);
+  const from = local.from ?? code(model.from) ?? fromRef?.code;
+  const to = local.to ?? code(model.to) ?? toRef?.code;
+  for (const c of [from, to]) {
+    const ref = c ? lexiconRef(c) ?? (c === fromRef?.code ? fromRef : c === toRef?.code ? toRef : null) : null;
+    if (ref) stationRefs.push(ref);
+  }
   if (from) slots.from = from;
   if (to && to !== from) slots.to = to;
   const d = local.date ?? date(model.date);
@@ -105,5 +116,6 @@ export async function POST(req: NextRequest) {
     lang: replyLang,
     reply,
     spoken_reply: spoken,
+    stations: stationRefs,
   });
 }

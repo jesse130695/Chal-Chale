@@ -11,6 +11,8 @@ export interface TrainSourceResult {
   trains: Train[];
   source: "Sample data" | "Rail Core";
   railcoreError?: string;
+  stations?: { code: string; name: string; city: string }[]; // names of stations in the results
+  routeMatched?: boolean;
 }
 
 interface SampleRow {
@@ -95,7 +97,7 @@ export function runsLabelOf(days: number[]): string {
   return set.map((d) => DAY_SHORT[d]).join(", ");
 }
 
-async function railcoreTrains(trip: Trip): Promise<Train[]> {
+async function railcoreTrains(trip: Trip, stations: Map<string, { code: string; name: string; city: string }>): Promise<Train[]> {
   const key = process.env.RAILCORE_API_KEY;
   const base = process.env.RAILCORE_BASE_URL || "https://ir.railcore.tech/v1";
   if (!key) throw new Error("RAILCORE_API_KEY not set");
@@ -104,13 +106,17 @@ async function railcoreTrains(trip: Trip): Promise<Train[]> {
   url.searchParams.set("to", trip.to!);
   url.searchParams.set("date", trip.date!);
   url.searchParams.set("quota", "GN");
-  url.searchParams.set("match", "station");
+  url.searchParams.set("match", "city"); // "Delhi" covers New Delhi, Delhi Jn, Hazrat Nizamuddin and Anand Vihar
   const res = await fetch(url, { headers: { "X-RailCore-Key": key, Accept: "application/json" }, signal: AbortSignal.timeout(6000), cache: "no-store" });
   const body = (await res.json().catch(() => null)) as { success?: boolean; data?: { trains?: RailCoreTrain[] }; error?: { code?: string } } | null;
   if (!res.ok || !body?.success) throw new Error(`Rail Core ${res.status} ${body?.error?.code ?? ""}`.trim());
   const trains = body.data?.trains ?? [];
   const out: Train[] = [];
+  const cityOf = (code: string) => STATIONS.find((s) => s.code === code)?.city;
   for (const t of trains) {
+    const tt = t as RailCoreTrain & { from_station_name?: string; to_station_name?: string };
+    if (tt.from_station_code) stations.set(tt.from_station_code, { code: tt.from_station_code, name: tidy(tt.from_station_name ?? tt.from_station_code), city: cityOf(trip.from!) ?? tidy(tt.from_station_name ?? "") });
+    if (tt.to_station_code) stations.set(tt.to_station_code, { code: tt.to_station_code, name: tidy(tt.to_station_name ?? tt.to_station_code), city: cityOf(trip.to!) ?? tidy(tt.to_station_name ?? "") });
     const classes: TrainClass[] = [];
     let updatedAt: string | undefined;
     for (const a of (t.availability_summary ?? []) as (NonNullable<RailCoreTrain["availability_summary"]>[number] & { last_updated_at?: string })[]) {
@@ -139,8 +145,8 @@ async function railcoreTrains(trip: Trip): Promise<Train[]> {
       runsOn,
       runsLabel: runsLabelOf(runsOn),
       updatedAt,
-      from: STATIONS.some((s) => s.code === t.from_station_code) ? t.from_station_code : trip.from!,
-      to: STATIONS.some((s) => s.code === t.to_station_code) ? t.to_station_code : trip.to!,
+      from: t.from_station_code || trip.from!,
+      to: t.to_station_code || trip.to!,
       departure: t.departure_time.slice(0, 5),
       arrival: t.arrival_time.slice(0, 5),
       arrivalDayOffset: offset,
@@ -154,14 +160,32 @@ async function railcoreTrains(trip: Trip): Promise<Train[]> {
   return out;
 }
 
+function tidy(name: string): string {
+  // "VARANASI JUNCTION" → "Varanasi Jn"; already tidy names are kept
+  const n = name.trim().replace(/\.$/, "");
+  const t = n === n.toUpperCase() ? n.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()) : n;
+  return t.replace(/\bJunction\b/, "Jn").replace(/\bJn\.?/, "Jn");
+}
+
+/** Sample trains only exist for the sample routes; a failure to read them never hides Rail Core's answer. */
+async function sampleSafe(from?: string, to?: string): Promise<Train[]> {
+  try {
+    return await sampleTrains(from, to);
+  } catch {
+    return [];
+  }
+}
+
 export async function trainsFor(trip: Trip): Promise<TrainSourceResult> {
   if ((process.env.TRAIN_SOURCE ?? "sample") === "railcore" && trip.from && trip.to && trip.date) {
+    const stations = new Map<string, { code: string; name: string; city: string }>();
     try {
-      const trains = await railcoreTrains(trip);
-      if (trains.length) return { trains, source: "Rail Core" };
-      return { trains: await sampleTrains(trip.from, trip.to), source: "Sample data", railcoreError: "empty" };
+      const trains = await railcoreTrains(trip, stations);
+      if (trains.length) return { trains, source: "Rail Core", stations: [...stations.values()], routeMatched: true };
+      return { trains: await sampleSafe(trip.from, trip.to), source: "Sample data", railcoreError: "empty" };
     } catch (e) {
-      return { trains: await sampleTrains(trip.from, trip.to), source: "Sample data", railcoreError: (e as Error).message.slice(0, 80) };
+      // labelled sample data where the route has it (PRD fallback)
+      return { trains: await sampleSafe(trip.from, trip.to), source: "Sample data", railcoreError: (e as Error).message.slice(0, 80) };
     }
   }
   return { trains: await sampleTrains(trip.from, trip.to), source: "Sample data" };

@@ -64,6 +64,8 @@ export interface AppState {
   sheet: SheetKind | null;
   toast: string | null;
   awaitingConfirm: boolean; // the summary was read back by voice; listen for "haan, book karo"
+  stations: { code: string; name: string; city: string; hi?: string }[]; // stations learnt this session (saved)
+  listenNote: string | null; // Screen 3 status while recognition retries in the other language
 }
 
 export type SheetKind = "bell" | "profile" | "settings" | "menu" | "seat" | "modify" | "plus" | "help" | "catering";
@@ -104,6 +106,8 @@ export const initialState = (): AppState => ({
   sheet: null,
   toast: null,
   awaitingConfirm: false,
+  stations: [],
+  listenNote: null,
 });
 
 type Listener = () => void;

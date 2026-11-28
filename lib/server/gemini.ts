@@ -22,6 +22,8 @@ export interface ModelUnderstanding {
   intent: string;
   from: string | null;
   to: string | null;
+  from_place: string | null;
+  to_place: string | null;
   date: string | null;
   class_code: string | null;
   passengers: number | null;
@@ -41,6 +43,8 @@ const SCHEMA = {
     intent: { type: "string", enum: ["trip", "tatkal", "out_of_scope", "payment", "human", "repeat", "select", "confirm", "deny", "ask_train", "smalltalk", "unknown"] },
     from: { type: "string", nullable: true },
     to: { type: "string", nullable: true },
+    from_place: { type: "string", nullable: true },
+    to_place: { type: "string", nullable: true },
     date: { type: "string", nullable: true },
     class_code: { type: "string", nullable: true, enum: ["CC", "EC", "SL", "3A", "2A", "1A"] },
     passengers: { type: "integer", nullable: true },
@@ -61,11 +65,15 @@ function systemPrompt(today: string, weekday: string) {
   return `You are the understanding layer of Chal Chale, a voice-first Indian rail travel assistant prototype.
 Turn the traveller's words (Hindi, Hinglish or English, possibly misheard by speech recognition) into structured trip details.
 Today is ${today} (${weekday}) in India. Resolve relative dates ("kal" = tomorrow, "parso", "agle Shukrawar", "next Sunday") to YYYY-MM-DD, always today or later.
-Stations you may use (codes only; never invent a code):
+Known stations (use these codes when the place is one of them):
 ${stations}
+For any other Indian city or station, leave the code null and give the place name in English in from_place / to_place
+(for example "Aligarh" for "अलीगढ़"). Always fill from_place / to_place with the English place name when a place is said.
+The words may be in Devanagari or Roman script; treat both the same ("कल" = "kal" = tomorrow, "परसों" = "parso",
+"आज" = "aaj" = today, "ट्रेन" = train, "बताओ" / "batao" / "show me" = show trains).
 Rules:
 - Only fill a field the traveller actually said or clearly implied in this turn; otherwise null. Never guess. Never invent trains, fares, times or seats.
-- intent: "trip" for any trip detail; "tatkal" if Tatkal is mentioned; "out_of_scope" for cancel, refund or PNR; "payment" for questions about paying, UPI, cards, OTP; "human" if asked whether you are human; "repeat" for "same as last time"/"pichhli baar jaisa"; "select" when choosing a shown train ("pehla wala", "Vande Bharat wala"); "confirm" for yes/book it; "deny" for no; "ask_train" for a question about one shown train; "smalltalk" for greetings; "unknown" if nothing makes sense.
+- intent: "trip" for any trip detail, including "koi train ho to batao" / "show me trains" (no class is needed: never ask for one); "tatkal" if Tatkal is mentioned; "out_of_scope" for cancel, refund or PNR; "payment" for questions about paying, UPI, cards, OTP; "human" if asked whether you are human; "repeat" for "same as last time"/"pichhli baar jaisa"; "select" when choosing a shown train ("pehla wala", "Vande Bharat wala"); "confirm" for yes/book it; "deny" for no; "ask_train" for a question about one shown train; "smalltalk" for greetings; "unknown" if nothing makes sense.
 - select_index is 0-based. train_hint is a train name if one is mentioned.
 - If a word sounds like a station but is unclear, put the heard word in ambiguous_station.
 - class_code: chair car = CC, executive = EC, sleeper = SL, third AC = 3A, second AC = 2A, first AC = 1A.
@@ -95,7 +103,7 @@ Traveller said: ${JSON.stringify(input.transcript)}`;
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key() },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(6500),
       cache: "no-store",
     });
     if (res.status === 400) {

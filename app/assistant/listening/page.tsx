@@ -55,8 +55,11 @@ export default function VoiceListening() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, voice, messages.length]);
 
-  const lastQuestion = pending ? messages.filter((m) => m.role === "assistant").at(-1)?.text : null;
-  const statusText = voice === "processing" ? "Understanding your journey…" : paused ? "Paused. Tap the mic to keep speaking or tap done." : "Listening to you… Keep speaking or tap done.";
+  const lastAssistant = messages.at(-1)?.role === "assistant" ? messages.at(-1)!.text : null;
+  // a question, or the "understood … Ek second" line while the search runs
+  const lastQuestion = pending || voice === "processing" || voice === "responding" ? lastAssistant : null;
+  const listenNote = useApp((s) => s.listenNote);
+  const statusText = voice === "processing" ? "Understanding your journey…" : paused ? "Paused. Tap the mic to keep speaking or tap done." : listenNote ?? "Listening to you… Keep speaking or tap done.";
 
   const onMic = () => {
     if (voice === "listening" && !isPaused()) return finishListening();

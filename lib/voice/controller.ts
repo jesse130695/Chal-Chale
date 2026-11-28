@@ -37,21 +37,31 @@ export async function tapMic(nav: Nav) {
   setState({ micPermission: "granted", mode: "voice" });
   const s = getState();
   if (!s.firstMicDone) {
-    setState({ firstMicDone: true });
-    // Phrase 1, spoken before listening starts (never while listening)
+    setState({ firstMicDone: true, voice: "responding", transcript: "", interim: "" });
+    // Screen 3 opens at once; phrase 1 is spoken before listening starts (never while listening)
+    nav("/assistant/listening");
     await say("first_mic", {}, { via: "voice", lang: replyLangFor(s.lastLang) });
   }
   beginListening(nav);
 }
 
-function beginListening(nav: Nav) {
-  setState({ voice: "listening", transcript: "", interim: "", recovery: null });
+const LOW = 0.5;
+
+/** hi-IN by default (it also captures English words inside Hindi sentences); en-IN when the toggle is English.
+ *  If the first result is empty or low-confidence, listen once more in the other language before recovery. */
+function beginListening(nav: Nav, lang: "hi-IN" | "en-IN" = recLang(), retried = false) {
+  setState({ voice: "listening", transcript: "", interim: "", recovery: null, listenNote: retried ? (lang === "en-IN" ? "Listening again in English…" : "Hindi mein phir se sun rahi hoon…") : null });
   nav("/assistant/listening");
-  const ok = startListening(recLang(), {
+  const ok = startListening(lang, {
     onInterim: (finalText, interim) => setState({ transcript: finalText, interim }),
     onLevel: (level) => setState({ micLevel: level }),
     onFinal: (text, confidence) => {
-      setState({ transcript: text, interim: "", micLevel: 0 });
+      setState({ transcript: text, interim: "", micLevel: 0, listenNote: null });
+      const weak = !text.trim() || (confidence != null && confidence < LOW);
+      if (weak && !retried) {
+        void requestMic().then((perm) => (perm === "granted" ? beginListening(nav, lang === "hi-IN" ? "en-IN" : "hi-IN", true) : handleTurn({ text, via: "voice", confidence })));
+        return;
+      }
       void handleTurn({ text, via: "voice", confidence });
     },
     onError: (kind) => {

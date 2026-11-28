@@ -1,4 +1,5 @@
 import { durationLabel, durationMinutes, minutesOf, addDays, weekdayOf } from "./format";
+import { station } from "./sample-data";
 import type { ClassCode, Fare, Train, TrainClass, Trip } from "./types";
 
 /** The one fare calculation used by every screen, every spoken line and the saved booking. */
@@ -49,7 +50,7 @@ export function runsOnDate(t: Train, isoDate: string): boolean {
 }
 
 /** Filter by hard constraints (route, date, class), rank by fit, build reasons only from each train's own fields. */
-export function searchTrains(trains: Train[], trip: Trip): TrainResult[] {
+export function searchTrains(trains: Train[], trip: Trip, opts: { routeMatched?: boolean } = {}): TrainResult[] {
   if (!trip.from || !trip.to || !trip.date) return [];
   const timingWindow: Record<string, [number, number]> = {
     morning: [4 * 60, 12 * 60],
@@ -59,8 +60,8 @@ export function searchTrains(trains: Train[], trip: Trip): TrainResult[] {
   };
   const matches = trains.filter(
     (t) =>
-      t.from === trip.from &&
-      t.to === trip.to &&
+      // Rail Core results are already matched to the route by city (all Delhi stations for "Delhi")
+      (opts.routeMatched || (t.from === trip.from && t.to === trip.to)) &&
       runsOnDate(t, trip.date!) &&
       (!trip.classCode || t.classes.some((c) => c.code === trip.classCode)) &&
       (!trip.timing ||
@@ -119,25 +120,25 @@ function mealPhrase(t: Train): string {
   return "dinner";
 }
 
-const CITY_SHORT: Record<string, string> = { BSB: "Varanasi", NDLS: "Delhi", MAO: "Goa", PUNE: "Pune", CSMT: "Mumbai", SBC: "Bengaluru", MAS: "Chennai" };
 export function cityShort(code: string): string {
-  return CITY_SHORT[code] ?? code;
+  return station(code).city;
 }
 
 /** For "No trains match": the nearest date (within a week) or class that does work, with the reason. */
 export function nearestAlternative(
   trains: Train[],
   trip: Trip,
+  opts: { routeMatched?: boolean } = {},
 ): { kind: "date"; date: string; reason: string } | { kind: "class"; classCode: ClassCode; reason: string } | null {
   if (!trip.from || !trip.to || !trip.date) return null;
-  const onRoute = trains.filter((t) => t.from === trip.from && t.to === trip.to);
+  const onRoute = opts.routeMatched ? trains : trains.filter((t) => t.from === trip.from && t.to === trip.to);
   if (onRoute.length === 0) return null;
   if (trip.classCode) {
     for (let d = 1; d <= 7; d++) {
       for (const sign of [1, -1]) {
         const date = addDays(trip.date, d * sign);
         if (date < todayFloor()) continue;
-        if (searchTrains(trains, { ...trip, date }).length > 0) {
+        if (searchTrains(trains, { ...trip, date }, opts).length > 0) {
           return { kind: "date", date, reason: `No ${trip.classCode} train runs on that day in the sample data.` };
         }
       }
@@ -147,7 +148,7 @@ export function nearestAlternative(
   }
   for (let d = 1; d <= 7; d++) {
     const date = addDays(trip.date, d);
-    if (searchTrains(trains, { ...trip, date, timing: undefined }).length > 0) {
+    if (searchTrains(trains, { ...trip, date, timing: undefined }, opts).length > 0) {
       return { kind: "date", date, reason: "No train runs on that day in the sample data." };
     }
   }

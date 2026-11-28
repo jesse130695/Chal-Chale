@@ -203,8 +203,8 @@ export function doneListening() {
     return;
   }
   try { rec?.stop(); } catch { finish(); }
-  // some engines never fire onend after stop(); make sure the turn completes
-  setTimeout(() => finish(), 900);
+  // some engines never fire onend after stop(); make sure the turn completes quickly
+  setTimeout(() => finish(), 400);
 }
 
 export function clearTranscript() {

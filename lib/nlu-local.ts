@@ -71,7 +71,7 @@ function findStations(text: string): { hits: StationHit[]; ambiguous?: [string, 
   const lower = text.toLowerCase();
   const hits: StationHit[] = [];
   // exact alias matches, longest first
-  const aliases = STATIONS.flatMap((s) => s.aliases.map((a) => ({ code: s.code, a }))).sort((x, y) => y.a.length - x.a.length);
+  const aliases = ALIASES;
   const taken: [number, number][] = [];
   for (const { code, a } of aliases) {
     const re = new RegExp(`(^|[^\\p{L}])(${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?=$|[^\\p{L}])`, "giu");
@@ -93,7 +93,7 @@ function findStations(text: string): { hits: StationHit[]; ambiguous?: [string, 
     const start = w.index!;
     const end = start + w[0].length;
     if (taken.some(([s, e]) => start < e && end > s)) continue;
-    if (/^(chahiye|subah|shaam|raat|december|november|january|tomorrow|today|chair|sleeper|executive|kitne|jaana|chalna|kaunsi|wala|pehla|book|karo|tatkal|seats|check|same|last|time|baar|jaisa|liye|vande|bharat|express|trains?|morning|evening|night|confirm|please)$/.test(w[0])) continue;
+    if (/^(chahiye|subah|shaam|raat|december|november|january|february|march|april|june|july|august|september|october|tomorrow|today|chair|sleeper|executive|kitne|jaana|jana|chalna|kaunsi|wala|pehla|book|karo|tatkal|seats|check|same|last|time|baar|jaisa|liye|vande|bharat|express|trains?|morning|evening|night|confirm|please|mujhe|batao|bataiye|dikhao|show|want|from|hain|koyi|going|need|ticket|tickets|aana|kahan|kaun|kitna|hamein|humein|chalo|jaldi|parso|abhi|sunday|monday|tuesday|wednesday|thursday|friday|saturday)$/.test(w[0])) continue;
     const scored = STATIONS.map((s) => ({ code: s.code, d: Math.min(...s.aliases.filter((a) => !/[ऀ-ॿ]/.test(a)).map((a) => lev(w[0], a))) })).sort((a, b) => a.d - b.d);
     const best = scored[0];
     if (best.d <= 2 && best.d <= Math.floor(w[0].length / 3)) {
@@ -125,8 +125,11 @@ function nextWeekday(today: string, wd: number): string {
   return addDays(today, diff);
 }
 
+// alias list, longest first, Unicode-normalised (Devanagari nukta letters can arrive composed or decomposed)
+const ALIASES = STATIONS.flatMap((s) => s.aliases.map((a) => ({ code: s.code, a: a.normalize("NFC") }))).sort((x, y) => y.a.length - x.a.length);
+
 export function parseLocal(input: string, today: string): LocalParse {
-  const text = input;
+  const text = input.normalize("NFC");
   const n = norm(text);
   const out: LocalParse = { intent: "unknown", highlights: [], lang: detectLang(text) };
 

@@ -21,8 +21,8 @@ export function spokenClass(code: ClassCode, lang: ReplyLang): string {
 }
 
 export function spokenCity(code: string, lang: ReplyLang): string {
-  const city = station(code).city;
-  return lang === "hindi" ? CITY_HI[city] ?? city : city;
+  const st = station(code);
+  return lang === "hindi" ? st.hi ?? CITY_HI[st.city] ?? st.city : st.city;
 }
 
 export function spokenWeekday(iso: string, lang: ReplyLang): string {

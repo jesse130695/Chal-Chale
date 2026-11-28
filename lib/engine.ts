@@ -6,7 +6,7 @@
 import { logEvent } from "./events";
 import { shortDate, todayIST } from "./format";
 import { mergeTrip, parseLocal, detectLang } from "./nlu-local";
-import { station } from "./sample-data";
+import { learnedStations, registerStations, station } from "./sample-data";
 import { getState, initialTrip, setState, type AppState, type PendingQuestion } from "./store";
 import { classOf, fareFor, type TrainResult } from "./trains";
 import type { ChatMessage, ClassCode, DemoBooking, ReplyLang, Trip } from "./types";
@@ -55,6 +55,7 @@ export async function initSession() {
     if (res.ok) {
       const data = (await res.json()) as { session: Partial<SavedSession> | null; bookings: DemoBooking[] };
       const s = data.session;
+      registerStations(s?.stations);
       setState({
         hydrated: true,
         bookings: data.bookings ?? [],
@@ -72,6 +73,7 @@ export async function initSession() {
               firstMicDone: s.firstMicDone ?? false,
               lastLang: s.lastLang ?? "hinglish",
               lastConfirmed: s.lastConfirmed ?? null,
+              stations: s.stations ?? [],
             }
           : {}),
       });
@@ -97,6 +99,7 @@ interface SavedSession {
   firstMicDone: boolean;
   lastLang: ReplyLang;
   lastConfirmed: DemoBooking | null;
+  stations: AppState["stations"];
 }
 
 export function saveSession(immediate = false) {
@@ -118,6 +121,7 @@ export function saveSession(immediate = false) {
       firstMicDone: s.firstMicDone,
       lastLang: s.lastLang,
       lastConfirmed: s.lastConfirmed,
+      stations: s.stations,
     };
     try {
       const res = await fetch("/api/session", {
@@ -164,6 +168,29 @@ export function replyLangFor(detected: ReplyLang): ReplyLang {
   return detected;
 }
 
+// Speech queue: replies are spoken in order without blocking the screen. A new turn cancels what is still queued.
+let speechChain: Promise<unknown> = Promise.resolve();
+let speechGen = 0;
+function cancelQueuedSpeech() {
+  speechGen += 1;
+  speechChain = Promise.resolve();
+  stopSpeaking("mic");
+}
+function queueSpeech(fn: () => Promise<unknown>): Promise<unknown> {
+  const gen = speechGen;
+  speechChain = speechChain.then(() => (gen === speechGen ? fn() : undefined)).catch(() => undefined);
+  return speechChain;
+}
+
+/** Show a phrase now and queue it for speech (does not wait for the speech to end). */
+function sayQueued(id: PhraseId, p: Parameters<typeof tripValues>[1], opts: { via: "voice" | "chat"; lang: ReplyLang; message?: Partial<ChatMessage> | false; extra?: PhraseValues }) {
+  const values = { ...tripValues({ lang: opts.lang, today: today() }, p), ...(opts.extra ?? {}) };
+  const { display } = renderPhrase(id, opts.lang, values);
+  if (opts.message !== false) addMessage({ role: "assistant", text: display, via: opts.via, kind: "text", ...(opts.message ?? {}) });
+  if (opts.via === "voice") void queueSpeech(() => speakPhrase(id, p, opts.lang, opts.extra));
+  return display;
+}
+
 /** Render a phrase in the reply language and, when the traveller spoke and the speaker is on, speak it. */
 export async function say(
   id: PhraseId,
@@ -186,7 +213,8 @@ export async function speakPhrase(id: PhraseId, p: Parameters<typeof tripValues>
   const prevVoice = s.voice;
   setState({ voice: "responding" });
   await speak({ text: tts, lang: ttsLang, phraseId: id, rate: s.settings.speed });
-  if (getState().voice === "responding") setState({ voice: prevVoice === "responding" ? "idle" : prevVoice === "processing" ? "idle" : prevVoice });
+  // go back to what was happening before (still processing if the search is running)
+  if (getState().voice === "responding") setState({ voice: prevVoice === "responding" ? "idle" : getState().busy && prevVoice === "processing" ? "processing" : prevVoice === "processing" ? "idle" : prevVoice });
 }
 
 // ---------------------------------------------------------------- trip helpers
@@ -231,12 +259,17 @@ interface Understanding {
   lang: ReplyLang;
   reply: string; // on-screen reply (small talk / scope answers)
   spoken_reply: string; // ≤ 25 words
+  stations?: { code: string; name: string; city: string; hi?: string }[];
 }
+
+const UNDERSTAND_TIMEOUT_MS = 8000;
+const TRAINS_TIMEOUT_MS = 9000;
 
 async function understand(text: string): Promise<Understanding> {
   const s = getState();
   const res = await fetch("/api/understand", {
     method: "POST",
+    signal: AbortSignal.timeout(UNDERSTAND_TIMEOUT_MS),
     headers: { "Content-Type": "application/json", "x-session-id": s.sessionId ?? "" },
     body: JSON.stringify({
       transcript: text,
@@ -250,7 +283,32 @@ async function understand(text: string): Promise<Understanding> {
     }),
   });
   if (!res.ok) throw new Error(`understand ${res.status}`);
-  return (await res.json()) as Understanding;
+  const u = (await res.json()) as Understanding;
+  rememberStations(u.stations);
+  return u;
+}
+
+type Alternative = { kind: "date"; date: string; reason: string } | { kind: "class"; classCode: ClassCode; reason: string } | null;
+interface TrainsData { results: TrainResult[]; source: string; alternative: Alternative; stations?: { code: string; name: string; city: string }[] }
+
+function rememberStations(list: { code: string; name: string; city: string; hi?: string }[] | undefined) {
+  if (!list?.length) return;
+  registerStations(list);
+  setState({ stations: learnedStations() });
+}
+
+/** Train search with a timeout; registers the station names it returns. */
+async function fetchTrains(trip: Trip): Promise<TrainsData> {
+  const res = await fetch("/api/trains", {
+    method: "POST",
+    signal: AbortSignal.timeout(TRAINS_TIMEOUT_MS),
+    headers: { "Content-Type": "application/json", "x-session-id": getState().sessionId ?? "" },
+    body: JSON.stringify({ trip }),
+  });
+  if (!res.ok) throw new Error(String(res.status));
+  const data = (await res.json()) as TrainsData;
+  rememberStations(data.stations);
+  return data;
 }
 
 export interface TurnInput {
@@ -266,8 +324,9 @@ const LOW_CONFIDENCE = 0.5;
 export async function handleTurn(input: TurnInput) {
   const s0 = getState();
   if (s0.busy) return;
-  stopSpeaking("mic");
+  cancelQueuedSpeech();
   const via = input.via;
+  let spec: { key: string; promise: Promise<TrainsData> } | null = null;
   setState({ mode: via, busy: true, voice: via === "voice" ? "processing" : s0.voice, dateChips: false });
 
   try {
@@ -312,15 +371,34 @@ export async function handleTurn(input: TurnInput) {
       return;
     }
 
+    // The lexicon reads route and date at once: start the train search and show the "understood" line now,
+    // while the model's understanding runs in parallel.
+    const local = parseLocal(input.text, today());
+    const localTrip = mergeTrip(getState().trip, local);
+    if (local.intent === "trip" && !local.stationOptions && localTrip.from && localTrip.to && localTrip.date && localTrip.from !== localTrip.to) {
+      const t: Trip = { ...localTrip, trainNumber: undefined, seatId: undefined };
+      setState({ trip: t, pending: null, loading: `Checking availability for ${t.from} to ${t.to}…` });
+      spec = { key: tripKey(t), promise: fetchTrains(t) };
+      spec.promise.catch(() => undefined);
+      if (via === "voice") {
+        const l = replyLangFor(local.lang);
+        sayQueued("understood", { from: t.from, to: t.to, date: t.date, classCode: t.classCode }, { via, lang: l });
+        understoodFor = tripKey(t);
+      }
+    }
+
     let u: Understanding;
     try {
       u = await understand(input.text);
     } catch {
+      // understanding timed out or failed: if the lexicon already had the whole trip, carry on with it
+      if (spec) return await runSearch(via, replyLangFor(local.lang), spec.promise);
       return await networkError(input.text, via);
     }
     const lang = replyLangFor(u.lang);
     setState({ lastLang: lang, lowConfidenceTurns: 0, recovery: null });
 
+    if (spec && !["trip", "unknown"].includes(u.intent)) setState({ loading: null });
     switch (u.intent) {
       case "tatkal": {
         // On screen: PRD 6.2 reply. Spoken: phrase 13.
@@ -396,12 +474,20 @@ export async function handleTurn(input: TurnInput) {
       addMessage({ role: "assistant", text: u.reply || renderPhrase("not_understood", lang).display, via });
       return;
     }
+    const finalTrip = getState().trip;
+    if (spec && spec.key === tripKey(finalTrip) && !missingSlot(finalTrip)) return await runSearch(via, lang, spec.promise);
     await continueTrip(via, lang);
+  } catch {
+    // never a frozen screen: anything unexpected ends in the recovery state with the words kept
+    setState({ loading: null });
+    await networkError(input.text, via);
   } finally {
     setState((s) => ({ busy: false, voice: s.voice === "processing" ? "idle" : s.voice }));
     saveSession();
   }
 }
+
+let understoodFor: string | null = null;
 
 async function networkError(text: string, via: "voice" | "chat") {
   const lang = replyLangFor(detectLang(text));
@@ -422,34 +508,29 @@ async function continueTrip(via: "voice" | "chat", lang: ReplyLang) {
     setState({ pending: { slot: missing } });
     logEvent("clarifying_question_asked", { slot: missing });
     const id: PhraseId = missing === "date" ? "ask_date" : missing === "from" ? "ask_from" : "ask_to";
+    setState({ loading: null });
     await say(id, {}, { via, lang, message: { kind: missing === "date" ? "date-chips" : "text" } });
     return;
   }
   setState({ pending: null });
-  // Phrase 2 (spoken and written), then a short, believable loading moment
-  if (via === "voice") {
-    await say("understood", { from: t.from, to: t.to, date: t.date, classCode: t.classCode }, { via, lang });
+  // Phrase 2 (spoken and written) while the search runs; the speech never holds back the results
+  if (via === "voice" && understoodFor !== tripKey(t)) {
+    sayQueued("understood", { from: t.from, to: t.to, date: t.date, classCode: t.classCode }, { via, lang });
+    understoodFor = tripKey(t);
   }
   await runSearch(via, lang);
 }
 
-export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getState().lastLang) {
+export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getState().lastLang, pre?: Promise<TrainsData>) {
   const t = getState().trip;
   if (!t.from || !t.to || !t.date) return;
   const loadingText = `Checking availability for ${t.from} to ${t.to}…`;
   setState({ loading: loadingText });
-  const started = Date.now();
   let results: TrainResult[] = [];
   let source = "Sample data";
-  let alternative: { kind: "date"; date: string; reason: string } | { kind: "class"; classCode: ClassCode; reason: string } | null = null;
+  let alternative: Alternative = null;
   try {
-    const res = await fetch("/api/trains", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-session-id": getState().sessionId ?? "" },
-      body: JSON.stringify({ trip: t }),
-    });
-    if (!res.ok) throw new Error(String(res.status));
-    const data = (await res.json()) as { results: TrainResult[]; source: string; alternative: typeof alternative };
+    const data = await (pre ?? fetchTrains(t));
     results = data.results;
     source = data.source;
     alternative = data.alternative;
@@ -458,12 +539,10 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
     if (via === "voice") {
       setState({ recovery: { reason: "network", captured: getState().messages.filter((m) => m.role === "user").at(-1)?.text ?? "", confidence: null, at: nowISO() }, voice: "error" });
       go("/assistant/recovery");
-      await say("network_error", {}, { via, lang, message: false });
+      sayQueued("network_error", {}, { via, lang, message: false });
     } else addMessage({ role: "assistant", text: renderPhrase("network_error", lang).display, via, kind: "error", data: { retrySearch: true } });
     return;
   }
-  const wait = 1000 - (Date.now() - started);
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   setState({ loading: null });
 
   if (!results.length) {
@@ -473,7 +552,7 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
     const altDate = alt && alt.kind === "date" ? alt.date : null;
     const msg: Partial<ChatMessage> = { kind: "no-trains", data: { alternative, trip: t } };
     if (altDate && t.classCode) {
-      await say("no_trains", { classCode: t.classCode }, { via, lang, message: msg, extra: { date: spokenDayFor(t.date, lang), alt_date: spokenDayFor(altDate, lang) } });
+      sayQueued("no_trains", { classCode: t.classCode }, { via, lang, message: msg, extra: { date: spokenDayFor(t.date, lang), alt_date: spokenDayFor(altDate, lang) } });
     } else {
       addMessage({ role: "assistant", text: noTrainsText(t, alt), via, ...msg });
     }
@@ -494,12 +573,16 @@ export async function runSearch(via: "voice" | "chat", lang: ReplyLang = getStat
   addMessage({ role: "assistant", text: introText(results.length, t.date), via, kind: "results", data: { from: t.from, to: t.to, n: results.length } });
   logEvent("options_shown", { n: results.length });
   go("/chat");
-  if (via === "voice") {
-    await playBrief();
-  }
+  // screen first, then speech: the brief follows the "understood" line in the queue
+  if (via === "voice") void queueSpeech(() => playBriefNow());
 }
 
 export async function playBrief() {
+  cancelQueuedSpeech();
+  return playBriefNow();
+}
+
+async function playBriefNow() {
   const s = getState();
   if (!s.brief) return;
   if (!s.settings.speaker) return;
