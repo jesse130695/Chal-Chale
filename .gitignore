@@ -11,3 +11,4 @@ next-env.d.ts
 # QA output kept in qa/compare and qa/before-after only
 qa/shots/
 /tmp/
+.vercel
