@@ -166,7 +166,7 @@ function ttsRequest(text: string) {
 
 /** iPhone listening: transcribe a short WAV clip. Hindi words in Devanagari, English words in Latin, nothing else. */
 export async function transcribeWithGemini(wavBase64: string, lang: "hi-IN" | "en-IN"): Promise<string> {
-  const prompt = `Transcribe exactly what the speaker says in this short clip (an Indian traveller talking to a train app; ${lang === "hi-IN" ? "usually Hindi or Hinglish" : "usually Indian English"}). Write Hindi words in Devanagari and English words in Latin letters, as spoken. Indian city and station names must be spelled correctly. Output only the words said, no quotes or notes. If there is no speech, output nothing.`;
+  const prompt = `Transcribe exactly what the speaker says in this short clip (an Indian traveller talking to a train app; ${lang === "hi-IN" ? "usually Hindi or Hinglish" : "usually Indian English"}). Write Hindi words in Devanagari and English words in Latin letters, as spoken. Indian city and station names must be spelled correctly. Short answers are common: कल, परसों, आज, हाँ, नहीं, weekdays (सोमवार… / Monday…), times (सुबह, शाम) and city names — prefer these readings over unrelated English words. Output only the words said, no quotes or notes. If there is no speech, output nothing.`;
   const body = {
     contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: "audio/wav", data: wavBase64 } }] }],
     generationConfig: { temperature: 0, maxOutputTokens: 120, thinkingConfig: { thinkingLevel: "minimal" } },

@@ -46,13 +46,29 @@ export class CloudRec {
   private floor = 0.004;
   private done = false;
   private aborted = false;
+  private frames = 0;
+  private peak = 0;
+  private watchdog: ReturnType<typeof setTimeout> | null = null;
+  private mr: MediaRecorder | null = null;
+  private mrChunks: Blob[] = [];
 
   constructor(stream: MediaStream) { this.stream = stream; }
 
   start() {
     const ctx = sharedCtx;
-    if (!ctx) { setTimeout(() => this.onerror?.({ error: "audio-capture" }), 0); return; }
+    const tr = this.stream.getAudioTracks()[0];
+    const st = (tr?.getSettings?.() ?? {}) as MediaTrackSettings;
+    debugNote(`iPhone mic: ctx=${ctx ? ctx.state : "none"} ${ctx?.sampleRate ?? "-"}Hz, track=${tr ? tr.readyState : "none"}${tr?.muted ? " MUTED" : ""} ${st.sampleRate ?? "?"}Hz`);
+    if (!ctx) { this.startRecorderFallback("no audio context"); return; }
     if (ctx.state !== "running") void ctx.resume().catch(() => undefined);
+    // if no sound frames arrive (audio context stuck on iPhone), record with MediaRecorder instead
+    this.watchdog = setTimeout(() => {
+      debugNote(`iPhone mic: after 1.2 s frames=${this.frames} peak=${this.peak.toFixed(3)} ctx=${ctx.state}`);
+      if (!this.done && this.frames === 0) {
+        this.teardown(); this.done = false;
+        this.startRecorderFallback("no frames");
+      }
+    }, 1200);
     this.src = ctx.createMediaStreamSource(this.stream);
     this.proc = ctx.createScriptProcessor(4096, 1, 1);
     const rate = ctx.sampleRate;
@@ -63,13 +79,14 @@ export class CloudRec {
       let sum = 0;
       for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
       const rms = Math.sqrt(sum / data.length);
+      this.frames++; if (rms > this.peak) this.peak = rms;
       this.onlevel?.(Math.min(1, rms * 12));
       this.totalMs += ms;
-      const loud = rms > Math.max(0.012, this.floor * 3);
+      const loud = rms > Math.max(0.006, this.floor * 3);
       if (!this.speaking) {
         this.floor = this.floor * 0.95 + rms * 0.05;
         this.pre.push(data);
-        if (this.pre.length > 4) this.pre.shift(); // keep ~0.35 s before speech so the first sound is not cut
+        if (this.pre.length > 8) this.pre.shift(); // keep ~0.7 s before speech so the first sound is not cut
         if (loud) { this.speechMs += ms; if (this.speechMs >= 120) { this.speaking = true; this.chunks.push(...this.pre); this.pre = []; this.onspeech?.(true); debugNote("iPhone mic: speech detected"); } }
         else this.speechMs = 0;
         return;
@@ -83,7 +100,38 @@ export class CloudRec {
     debugNote("iPhone mic: recording from the open microphone (no tap needed)");
   }
 
+  /** Fallback: MediaRecorder (no audio context needed). Stops on stop() or after 7 s; decoded to WAV here. */
+  private startRecorderFallback(why: string) {
+    try {
+      const mime = ["audio/mp4", "audio/webm", "audio/aac"].find((m) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported?.(m));
+      this.mr = new MediaRecorder(this.stream, mime ? { mimeType: mime } : undefined);
+    } catch (e) { debugNote(`iPhone mic: recorder unavailable (${(e as Error).message})`); this.onerror?.({ error: "audio-capture" }); return; }
+    debugNote(`iPhone mic: using recorder fallback (${why})`);
+    this.mrChunks = [];
+    this.mr.ondataavailable = (ev) => { if (ev.data.size) this.mrChunks.push(ev.data); };
+    this.mr.onstop = () => { void this.sendRecorder(); };
+    this.mr.start(250);
+    this.speaking = true; this.onspeech?.(true); this.onlevel?.(0.4);
+    this.watchdog = setTimeout(() => this.stop(), 7000);
+  }
+
+  private async sendRecorder() {
+    if (this.aborted) return;
+    try {
+      const blob = new Blob(this.mrChunks, { type: this.mr?.mimeType || "audio/mp4" });
+      const C = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const dc = sharedCtx ?? new C();
+      const audio = await dc.decodeAudioData(await blob.arrayBuffer());
+      const wav = encodeWav([audio.getChannelData(0)], audio.sampleRate);
+      this.send(wav);
+    } catch (e) {
+      debugNote(`iPhone mic: recorder decode failed (${(e as Error).message})`);
+      this.onerror?.({ error: "other" });
+    }
+  }
+
   private teardown() {
+    if (this.watchdog) { clearTimeout(this.watchdog); this.watchdog = null; }
     this.done = true;
     try { this.proc?.disconnect(); } catch { /* ignore */ }
     try { this.src?.disconnect(); } catch { /* ignore */ }
@@ -91,16 +139,21 @@ export class CloudRec {
     this.onlevel?.(0);
   }
 
-  abort() { this.aborted = true; this.teardown(); }
+  abort() { this.aborted = true; this.teardown(); try { if (this.mr && this.mr.state !== "inactive") this.mr.stop(); } catch { /* ignore */ } }
 
   /** Stop and transcribe what was said (if anything), then end. */
   stop() {
+    if (this.mr) { if (this.mr.state !== "inactive") { this.teardown(); this.onspeech?.(false); this.mr.stop(); } return; }
     if (this.done) return;
     this.teardown();
-    if (!this.speaking || !this.chunks.length) { this.onend?.(); return; }
+    if (!this.speaking || !this.chunks.length) { debugNote(`iPhone mic: no speech heard (peak ${this.peak.toFixed(3)})`); this.onend?.(); return; }
     const rate = sharedCtx?.sampleRate ?? 48000;
     const wav = encodeWav(this.chunks, rate);
     this.onspeech?.(false);
+    this.send(wav);
+  }
+
+  private send(wav: ArrayBuffer) {
     debugNote(`iPhone mic: sending ${(wav.byteLength / 1024).toFixed(0)} KB to transcribe`);
     const t0 = Date.now();
     fetch(`/api/transcribe?lang=${encodeURIComponent(this.lang)}`, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav })
