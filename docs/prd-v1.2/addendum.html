@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Chal Chale PRD v1.2 (prototype-ready)</title>
+<style>
+@page { size: A4; margin: 15.6mm 15.6mm 15.6mm 15.6mm; }
+* { box-sizing: border-box; }
+body { font-family: "Inter", sans-serif; color: #1f1f2b; font-size: 7.5pt; line-height: 1.5; margin: 0; }
+h1 { color: #5341CD; font-size: 19pt; font-weight: 700; margin: 0 0 6pt; letter-spacing: -0.2pt; }
+h2 { color: #5341CD; font-size: 11.5pt; font-weight: 700; margin: 18pt 0 8pt; padding-bottom: 4pt; border-bottom: 1px solid #DCD7F3; page-break-after: avoid; }
+h3 { font-size: 7.8pt; font-weight: 700; margin: 12pt 0 5pt; page-break-after: avoid; }
+p { margin: 0 0 7pt; }
+.meta { font-size: 8.4pt; margin-bottom: 8pt; }
+.lead { font-style: italic; margin-bottom: 6pt; }
+ul, ol { margin: 0 0 8pt; padding-left: 18pt; }
+li { margin-bottom: 2.5pt; }
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 10pt; font-size: 6.3pt; line-height: 1.4; page-break-inside: auto; }
+tr { page-break-inside: avoid; }
+th { background: #ECEAFB; text-align: left; font-weight: 700; padding: 4pt 5pt; border: 1px solid #DCD7F3; }
+td { padding: 4pt 5pt; border: 1px solid #E4E1F4; vertical-align: top; }
+td:first-child { white-space: normal; }
+.num { width: 16pt; }
+.quote { border-left: 3px solid #DCD7F3; padding: 2pt 0 2pt 9pt; margin: 4pt 0 9pt; }
+.quote p { margin-bottom: 3pt; }
+.note { font-size: 7.6pt; color: #494756; }
+b { font-weight: 700; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 6.6pt; background: #F3F2FF; padding: 0 2pt; border-radius: 2pt; }
+a { color: #5341CD; text-decoration: none; }
+.new { color: #5341CD; font-weight: 700; }
+</style></head><body>
+<h2>Prototype build: additional features, fixes and data</h2>
+<p>The prototype was built from this PRD, deployed at <a href="https://chal-chale.vercel.app">chal-chale.vercel.app</a> and tested on 27 and 28 November 2026. Testing on real phones surfaced the features, fixes and data below. Everything else in this PRD stands as written.</p>
+<p><b>Live link:</b> https://chal-chale.vercel.app · <b>Repository:</b> github.com/jesse130695/Chal-Chale · <b>Stack:</b> Next.js 16 on Vercel (Mumbai, bom1), Supabase, Gemini, Rail Core</p>
+
+<h3>1. Additional features built</h3>
+<table>
+<tr><th style="width:19%">Feature</th><th style="width:50%">What it does</th><th>Why it was needed</th></tr>
+<tr><td>Hands-free listening on iPhone</td><td>The microphone opens inside the first mic tap and stays open for the visit. On iPhone (Safari and Chrome) the app records from that stream, detects the 0.9 s pause after speech, and sends a 16 kHz WAV to a new server route, <code>/api/transcribe</code>, where Gemini returns the words (Hindi in Devanagari, English in Latin). Audio is not stored. Android and desktop keep browser speech recognition</td><td>Safari's built-in recognizer starts only from a tap, so the automatic listen after a question heard nothing</td></tr>
+<tr><td>iPhone fallbacks</td><td>If no sound frames arrive within 1.2 s, the app records with MediaRecorder instead. iPhone browsers without a speech recognizer can still listen</td><td>Some iPhone browsers and in-app browsers behave differently</td></tr>
+<tr><td>Date always asked</td><td>A date is used only when the traveller said it in this trip. A route without a date gets "Kaunsi date?" within about 1 s, and the app listens for the answer with no tap. A new from and to starts a new trip (no old date, class or passengers carried over)</td><td>Dates from earlier searches were being reused without asking</td></tr>
+<tr><td>Station confirm</td><td>When a place is heard only roughly ("वसी"), the app asks "Varanasi?" with Haan and Nahi chips and starts the likely search in the background. An unknown place gets "Kaunsa shehar? Dobara boliye ya type kijiye." with the 3 closest stations as chips. A town with no station gets an honest message and the nearest station</td><td>"Delhi se Varanasi" was heard as Nashik or Vadodara</td></tr>
+<tr><td>Phonetic station matching</td><td>Exact aliases first, then fuzzy and phonetic matching on a sound key that reads Devanagari and Roman alike. Distance up to 0.2 is taken, up to 0.4 is confirmed, beyond that the app asks. The words around a place decide its role (se / से for origin; tak, ko, ke liye, to / टू for destination); one station can never be both ends. On Android and desktop up to 5 recognizer alternatives are checked, but the main words win unless an alternative names both ends exactly</td><td>Browser recognizers mishear Indian station names</td></tr>
+<tr><td>Rail Core budget, cache and sample fallback</td><td>Rail Core allows 100 calls a day; the app spends at most 90. Answers are cached (10 minutes in memory, 6 hours in Supabase Storage). If Rail Core has not answered in 1.2 s, labelled sample trains are shown and Rail Core finishes in the background. When the day's searches are used up the app shows once: "Live train data (Rail Core) has used today's 100 searches. Until midnight IST you'll see labelled sample trains — voice and search keep working as usual."</td><td>The limit appeared as a fake "network slow" error and stopped the demo</td></tr>
+<tr><td>Unlimited voice sessions</td><td>No limit on voice sessions a day; only live train searches are limited</td><td>Testers run many sessions in a row</td></tr>
+<tr><td>Home button</td><td>A Home button on every header and first in the three-dot menu. It stops speech, listening and any pending search at once and opens Voice Assistant idle</td><td>A stuck turn had no way out</td></tr>
+<tr><td>Start over</td><td>In the three-dot menu and as a button on recovery, no-trains and no-data screens: "Start a new search? Your current trip details will be cleared."</td><td>A clean restart without reloading</td></tr>
+<tr><td>Tap to interrupt</td><td>A mic tap while the app speaks stops speech and drops lines still waiting, then listens</td><td>Old lines played over the new turn</td></tr>
+<tr><td>Honest no-data message</td><td>When a route has no trains, an honest message, demo routes as chips, and Start over. "Network dheema hai" is used only when the device is really offline</td><td>No fake errors</td></tr>
+<tr><td>Voice output</td><td>The Gemini voice (Sulafat) is used for fixed lines, generated once and cached in Supabase Storage and preloaded on open; lines with live values use the device voice. Audio is unlocked inside the first tap</td><td>Speed and free-tier cost</td></tr>
+<tr><td>Sound reminders</td><td>A one-time hint about the phone's sound on the first mic tap, a banner when speech is blocked, "Voice off" near the mic when spoken replies are off, and Test sound in the voice sheet</td><td>Phones on silent sounded like a broken app</td></tr>
+<tr><td>Debug panel</td><td>Only with <code>?debug=1</code>: timings (speech end, submit, understand, train search, results, question, voice) and a microphone log, in a small pill clear of all controls</td><td>To diagnose real phones</td></tr>
+</table>
+
+<h3>2. Multilingual India location and railway database</h3>
+<p>A new Excel workbook, <b>India_Location_Railway_Master_Reference_2026.xlsx</b> (prepared 28 November 2026), is the reference for place and station names: a multilingual database of Indian States, Union Territories, cities, railway stations, train services and villages, with English, Hindi and Hinglish names and duplicate-controlled records.</p>
+<table>
+<tr><th style="width:22%">Sheet</th><th style="width:12%">Records</th><th>Contents</th></tr>
+<tr><td>Start_Here</td><td>Guide</td><td>How to search and filter the workbook</td></tr>
+<tr><td>States_UTs</td><td>36</td><td>Every State and Union Territory with its capital, in Hinglish, Hindi and English, with naming notes</td></tr>
+<tr><td>Cities</td><td>375</td><td>Major cities with Hinglish, Hindi and English names, their State / UT and city type</td></tr>
+<tr><td>Railway_Stations</td><td>174</td><td>Station code and name in three languages, with city and State / UT</td></tr>
+<tr><td>Train_Names</td><td>143</td><td>Train numbers and names in three languages, with origin and destination stations and sources</td></tr>
+<tr><td>Master_Route_View</td><td>143</td><td>One row per train route joining state, city, station and train in three languages</td></tr>
+<tr><td>Village_Import_Template</td><td>Template</td><td>Columns for an official LGD village import (code, state, district, tehsil, village names, status, PIN); not yet filled</td></tr>
+<tr><td>Sources_And_Coverage</td><td>10</td><td>Source, authority, date, use and coverage limits for each dataset</td></tr>
+</table>
+<p><b>How the app uses it.</b> The Railway_Stations and Cities sheets are imported into the station lexicon by a script (<code>scripts/gen-sheet-places.py</code>), joined to existing stations by station code and city, and never giving one name to two stations. Together with about 130 cities with Hindi names, spoken variants for the 50 busiest stations and towns with no station (each with its nearest station), the lexicon holds about 293 stations and 1,400 aliases, and every Indian city in it can be said in Hindi.</p>
+
+<h3>3. Bugs fixed and issues sorted</h3>
+<table>
+<tr><th style="width:30%">Issue seen in testing</th><th style="width:30%">Cause</th><th>Fix</th></tr>
+<tr><td>No microphone permission popup on iPhone</td><td>The mic was requested outside the tap</td><td>Requested inside the mic tap</td></tr>
+<tr><td>Second or third voice session did not listen</td><td>The microphone stream was muted or ended after the app spoke</td><td>A fresh stream on every tap; one stream kept for the visit</td></tr>
+<tr><td>On iPhone the app stopped listening after "Kaunsi date?" ("No speech detected")</td><td>Safari's recognizer cannot start without a tap</td><td>iPhone recording with Gemini transcription (section 1)</td></tr>
+<tr><td>"Delhi se Varanasi" picked Nashik, then Vadodara</td><td>The old trip carried over; a recognizer alternative replaced the right words</td><td>A new route starts a new trip; the main words win over alternatives</td></tr>
+<tr><td>Dates taken without asking</td><td>The previous trip's date was reused</td><td>A date only from this trip's words; otherwise "Kaunsi date?"</td></tr>
+<tr><td>A repeated route ("Delhi se Jaipur kal") was thrown away and "samajh nahi aaya" played</td><td>The echo filter took the traveller's words for the app's own voice</td><td>No echo filter on iPhone (no recording while speaking); a stricter filter elsewhere</td></tr>
+<tr><td>"Network dheema hai" while online</td><td>Rail Core's daily limit was shown as a network error</td><td>Budget, cache, labelled sample data and an honest limit notice</td></tr>
+<tr><td>Voice sometimes silent</td><td>Audio not unlocked in the tap; the iPhone switching from recording to the speaker</td><td>Audio unlocked inside the tap; a short gap before speaking after listening</td></tr>
+<tr><td>Home did not stop everything</td><td>Pending searches and lines navigated after Home</td><td>Home halts speech, listening, searches and navigation at once</td></tr>
+<tr><td>A tap during the app's speech was cut off by queued lines</td><td>Lines from the last turn were still waiting</td><td>A tap drops waiting lines</td></tr>
+<tr><td>Demo bookings from testing showed in Bookings</td><td>Test data in the database</td><td>Removed, keeping the CC-DEMO numbering</td></tr>
+</table>
+
+<h3>4. Added spoken lines and screen elements</h3>
+<table>
+<tr><th style="width:26%">Moment</th><th style="width:37%">Hinglish / Hindi</th><th>English</th></tr>
+<tr><td>Date missing</td><td>"Kaunsi date?" / "कौन सी तारीख?"</td><td>"Which date?"</td></tr>
+<tr><td>Origin or destination missing</td><td>"Kahan se chalna hai?" / "Kahan chalna hai?"</td><td>"From where?" / "Where to?"</td></tr>
+<tr><td>Station unsure</td><td>"{station}?" with Haan / Nahi</td><td>"{station}?" with Yes / No</td></tr>
+<tr><td>Place not known</td><td>"Kaunsa shehar? Dobara boliye ya type kijiye."</td><td>"Which city? Say it again or type it."</td></tr>
+<tr><td>Rail Core limit (on screen)</td><td colspan="2">"Live train data (Rail Core) has used today's 100 searches. Until midnight IST you'll see labelled sample trains — voice and search keep working as usual."</td></tr>
+<tr><td>Start over (sheet)</td><td colspan="2">"Start a new search? Your current trip details will be cleared."</td></tr>
+</table>
+<p>Source labels on every train result: live (Rail Core), cached, or "Sample Data • Demo". A corrected station shows as a highlight ("→ Varanasi").</p>
+
+<h3>5. Speed targets</h3>
+<p>"Processing" shown within 0.5 s of the end of speech. Results median 2 s or less and 90th percentile 3 s or less after the end of speech on Android and desktop; on iPhone add about 1 to 2.5 s for transcription. The date question within about 1 s.</p>
+
+<h3>6. Final check, 28 November 2026</h3>
+<p>The iPhone tests play real spoken Hindi and English clips through a simulated microphone with an iPhone profile; they are strong evidence but not a substitute for a real iPhone.</p>
+<table>
+<tr><th style="width:64%">Check</th><th>Result</th></tr>
+<tr><td>Type check, production build, 658 unit tests</td><td>Pass, 658 of 658</td></tr>
+<tr><td>iPhone path in WebKit (Safari engine) and Chromium: 6 voice sessions in a row, including route → "Kaunsi date?" → "परसों" hands-free</td><td>6 of 6 in both, local and live</td></tr>
+<tr><td>Android and desktop: 9 or more sessions in a row, including a recognizer that drops out</td><td>Pass</td></tr>
+<tr><td>Journeys A, B and C; Home and Start over; debug panel; sound reminders</td><td>Pass</td></tr>
+<tr><td>Rail Core limit, timeout and no data</td><td>Labelled sample results in under 1 s; honest no-data message</td></tr>
+<tr><td>No broken images, placeholders, dead controls or console errors</td><td>Pass, live</td></tr>
+<tr><td>Tatkal request; no payment detail asked or stored</td><td>Exact PRD reply; pass</td></tr>
+<tr><td>No server key in the live JavaScript; .env not in git</td><td>Pass</td></tr>
+</table>
+
+<h3>7. Known limits</h3>
+<ul>
+<li>One tap per visit is required: no web app can open the microphone without one. After the screen locks, the app goes to the background, or Bluetooth headphones change, one more tap is needed.</li>
+<li>iPhone shows no live words while the traveller speaks, and each answer takes about 1 to 2.5 s longer than on Android.</li>
+<li>In loud places the app may wait up to 12 s before it decides the traveller has stopped.</li>
+<li>Rail Core's 100 free searches a day are shared by everyone using the link; Gemini free-tier limits can slow replies at busy times.</li>
+</ul>
+</body></html>
