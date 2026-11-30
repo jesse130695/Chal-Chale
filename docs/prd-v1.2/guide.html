@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Chal Chale: kaise banaya (interview guide)</title>
+<style>
+@page { size: A4; margin: 15.6mm 15.6mm 15.6mm 15.6mm; }
+* { box-sizing: border-box; }
+body { font-family: "Inter", sans-serif; color: #1f1f2b; font-size: 7.5pt; line-height: 1.5; margin: 0; }
+h1 { color: #5341CD; font-size: 19pt; font-weight: 700; margin: 0 0 6pt; letter-spacing: -0.2pt; }
+h2 { color: #5341CD; font-size: 11.5pt; font-weight: 700; margin: 18pt 0 8pt; padding-bottom: 4pt; border-bottom: 1px solid #DCD7F3; page-break-after: avoid; }
+h3 { font-size: 7.8pt; font-weight: 700; margin: 12pt 0 5pt; page-break-after: avoid; }
+p { margin: 0 0 7pt; }
+.meta { font-size: 8.4pt; margin-bottom: 8pt; }
+.lead { font-style: italic; margin-bottom: 6pt; }
+ul, ol { margin: 0 0 8pt; padding-left: 18pt; }
+li { margin-bottom: 2.5pt; }
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 10pt; font-size: 6.3pt; line-height: 1.4; page-break-inside: auto; }
+tr { page-break-inside: avoid; }
+th { background: #ECEAFB; text-align: left; font-weight: 700; padding: 4pt 5pt; border: 1px solid #DCD7F3; }
+td { padding: 4pt 5pt; border: 1px solid #E4E1F4; vertical-align: top; }
+td:first-child { white-space: normal; }
+.num { width: 16pt; }
+.quote { border-left: 3px solid #DCD7F3; padding: 2pt 0 2pt 9pt; margin: 4pt 0 9pt; }
+.quote p { margin-bottom: 3pt; }
+.note { font-size: 7.6pt; color: #494756; }
+b { font-weight: 700; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 6.6pt; background: #F3F2FF; padding: 0 2pt; border-radius: 2pt; }
+a { color: #5341CD; text-decoration: none; }
+.new { color: #5341CD; font-weight: 700; }
+</style></head><body>
+<h1>Chal Chale: kaise banaya, kya use kiya, kyun</h1>
+<div class="meta">29 Nov 2026 · Jesse Robert · Live: <a href="https://chal-chale.vercel.app">chal-chale.vercel.app</a></div>
+<p class="lead">Interview aur baatcheet ke liye guide: tech, non-tech, PM, mentor, HR ya recruiter, kisi ko bhi samjhane ke liye.</p>
+
+<h2>Chal Chale kya hai</h2>
+<p>Train dhoondhne ka voice assistant. Aap Hindi, Hinglish ya English mein bolte ho, "Delhi se Varanasi", aur woh sirf wahi poochhta hai jo missing hai ("Kaunsi date?"). Phir trains dikhata hai aur 4–5 steps mein demo booking ho jaati hai. Aaj ke apps mein yahi kaam 11–17 steps leta hai.</p>
+
+<h2>Kaise banaya: 4 stage</h2>
+<ol>
+<li><b>Problem samjha.</b> 5–6 users se baat ki, IRCTC ka data dekha (voice booking 0.2% se bhi kam), aur 6 apps ke booking flows gine. Nateeja: voice sirf pehla step karta hai, Indian naam galat sunta hai, aur payment bolna unsafe lagta hai.</li>
+<li><b>PRD likha (v1.1).</b> Problem, goals, user journey, 7 reference screens, voice ka tone, kya banana hai aur kya nahi (Tatkal nahi, payment nahi).</li>
+<li><b>AI agent (Claude) se prototype banwaya.</b> PRD aur screens dekar Claude se code likhwaya, test karwaya aur deploy karwaya. Maine product owner ki tarah har din apne phone pe test kiya aur bugs bataye.</li>
+<li><b>Asli phones pe test karke sudhara.</b> Isse PRD ka Part 2 bana: naye features, bug fixes aur station names ki Excel sheet.</li>
+</ol>
+
+<h2>Tools: kya, kyun, aur fayda</h2>
+<table>
+<tr><th style="width:17%">Tool</th><th style="width:24%">Kaam</th><th style="width:30%">Kyun chuna</th><th>Fayda</th></tr>
+<tr><td>Next.js (website framework)</td><td>Saari screens aur server ka code</td><td>Ek hi jagah frontend aur backend, aur secret keys server pe safe rehti hain</td><td>Tez bana, phone pe app jaisa chalta hai</td></tr>
+<tr><td>Vercel (hosting)</td><td>App ko internet pe live rakhta hai</td><td>Next.js ke saath seedha deploy, Mumbai server</td><td>Ek link se koi bhi test kar sakta hai</td></tr>
+<tr><td>Supabase (database)</td><td>Bookings, sessions, cache, voice clips</td><td>Free, aur row-level security ki wajah se har user sirf apna data dekhta hai</td><td>Booking refresh ke baad bhi rehti hai, data safe rehta hai</td></tr>
+<tr><td>Gemini (Google ka AI)</td><td>Baat samajhna; iPhone pe awaaz se text banana; app ki awaaz</td><td>Free tier, Hindi achhi aati hai</td><td>Ek hi AI se teen kaam, kam kharcha</td></tr>
+<tr><td>Rail Core (train data API)</td><td>Asli trains ka data</td><td>Live data dikh sake</td><td>Demo real lagta hai; limit khatam hone pe app imaandari se sample data dikhata hai</td></tr>
+<tr><td>Browser ka speech recognition</td><td>Android aur desktop pe sunna</td><td>Free aur turant, bolte waqt words dikhte hain</td><td>Koi extra kharcha nahi</td></tr>
+<tr><td>Excel master sheet</td><td>36 states, 375 cities, 174 stations, 143 trains, Hindi, Hinglish aur English mein</td><td>Asli problem station naam galat sunna thi</td><td>"वसी" sunke bhi "Varanasi?" pooch leta hai</td></tr>
+<tr><td>GitHub</td><td>Code ka record</td><td>Har change save rehta hai</td><td>Kuch bigde to wapas ja sakte hain</td></tr>
+<tr><td>Playwright (automatic testing)</td><td>Robot browser pe test, asli awaaz clips ke saath</td><td>Har baar haath se test karna mushkil tha</td><td>Har deploy se pehle 6 sessions apne aap check hote hain</td></tr>
+<tr><td>Claude (AI coding agent)</td><td>Code, tests, deploy, PRD</td><td>Main PM hoon, full-time developer nahi</td><td>Kuch hi dinon mein kaam karta prototype</td></tr>
+</table>
+
+<h2>Sabse badi seekh: iPhone ka mic</h2>
+<p>Safari ka speech recognizer sirf tap se chalta hai. Isliye app ne jab "Kaunsi date?" poocha, to bina tap ke jawab nahi sun pata tha. Pehle kai jugaad try kiye, koi kaam nahi aaya. Phir tareeka hi badla: iPhone pe app khud mic ki recording karta hai, aur jab aap ruk jaate ho to woh recording Gemini ko bhejta hai, jo usse text bana deta hai. Ab ek tap ke baad poori baatcheet hands-free chalti hai.</p>
+<p><b>Seekh:</b> jab platform rukawat daale, to us par patch lagate mat raho, architecture badlo. Aur test asli halaat mein karo: nakli mic ke tests pass hote rahe, jabki asli phone pe app fail ho raha tha.</p>
+
+<h2>Kisko kya bolna hai</h2>
+<h3>Recruiter ya HR (non-tech, 30 second)</h3>
+<div class="quote"><p>"Maine ek voice train-booking assistant ka prototype banaya, problem research se lekar live app tak. Users Hindi ya Hinglish mein bolte hain aur 4–5 steps mein booking ho jaati hai, jabki aaj 11–17 steps lagte hain. Maine PRD likha, AI tools se app banwaya, khud phone pe test karke bugs theek karwaye, aur woh live hai: chal-chale.vercel.app."</p></div>
+<h3>PM role wale (product sense)</h3>
+<ul>
+<li><b>Problem:</b> IRCTC mein voice booking 0.2% se kam. Wajah: voice adhoora kaam karta hai, naam galat sunta hai, payment bolna unsafe lagta hai.</li>
+<li><b>Bet:</b> sirf voice search nahi, ek guided travel agent: kam sawaal, train kyun sahi hai uski wajah, aur pakka confirmation.</li>
+<li><b>Decisions:</b> Tatkal scope se bahar (wahan manual flow tez hai); payment kabhi bola nahi jaata; "speak less, show more", kyunki awaaz sabse mehngi hai.</li>
+<li><b>Trade-offs:</b> har baar date poochhna ek turn badhata hai, par galat date us se bura hai. iPhone pe 1–2 second extra lagte hain, par wahan hands-free sunne ka yahi ek tareeka hai.</li>
+<li><b>Metrics:</b> actions to ticket 8 ya kam; station accuracy 95%+; "processing" 0.5 s mein; results 2 s mein; zero auto-confirm.</li>
+</ul>
+<h3>Tech wale (architecture)</h3>
+<div class="quote"><p>"Next.js on Vercel, Mumbai region. Saari keys server routes mein hain; browser mein sirf Supabase ki publishable key jaati hai, aur row-level security on hai. Sunne ka tareeka: Android/desktop pe browser ka Web Speech API; iPhone pe getUserMedia stream se apna voice-activity detection, phir 16 kHz WAV <code>/api/transcribe</code> ko, aur wahan Gemini. Samajhne ke liye pehle local parser aur phonetic station lexicon (Devanagari aur Roman dono ka sound-key), aur sirf unsure hone pe Gemini, 4 s timeout ke saath. Train data: Rail Core ko 1.2 s ki race, cache aur roz 90 calls ka budget; slow ho to labelled sample data. 658 unit tests aur Playwright e2e, jisme WebKit pe asli audio clips chalte hain."</p></div>
+<h3>Ashwin (mentor, poori soch)</h3>
+<div class="quote"><p>"PRD v1.1 se build shuru kiya. Asli phones pe testing se teen badi seekh mili: 1) iPhone ki tap wali rok ke liye architecture badalna pada. 2) Indian station names ke liye ek multilingual database aur confirm question zaroori hai. 3) Free-tier APIs ki limits product design ka hissa hain; app unhe chhupata nahi, user ko saaf batata hai. Yeh sab PRD v1.2 ke Part 2 mein likha hai. Agla kadam: 5–8 asli users ke saath test karke actions aur time to confirmation record karna."</p></div>
+
+<h2>Agar koi tough sawaal pooche</h2>
+<table>
+<tr><th style="width:24%">Sawaal</th><th>Jawab</th></tr>
+<tr><td>"Code tumne khud likha?"</td><td>"Code AI agent (Claude) ne likha. Product decisions, PRD, testing aur kya theek karna hai, yeh sab maine tay kiya. Aaj PM ka kaam yahi hai: AI ke saath tez prototype banana aur use asli users ke saamne laana."</td></tr>
+<tr><td>"Real booking hoti hai?"</td><td>"Nahi, yeh demo hai. Na payment hai, na asli ticket. Har screen pe saaf likha hai."</td></tr>
+<tr><td>"Kitna kharcha?"</td><td>"Prototype free tiers pe chalta hai. Production mein ek conversation ka andaaza ₹2.7–4.5 hai, aur ek sahi booking pe ₹6 tak ka target hai."</td></tr>
+<tr><td>"Kya kami hai?"</td><td>"iPhone pe bolte waqt live words nahi dikhte, ek baar tap zaroori hai, aur Rail Core ki roz sirf 100 free searches hain. Agla step: streaming speech-to-text aur zyada asli users ke saath test."</td></tr>
+</table>
+</body></html>

@@ -283,6 +283,17 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
     unpark(true);
     const reuse = null as null | { r: Rec; primed?: boolean; openFinal: boolean; seen: number; openText: string };
     tapPending = false;
+    // iPhone always listens through the recorder. If the stream is not there yet (permission still settling),
+    // wait for it instead of falling back to Safari's recognizer, which refuses outside a tap ("not-allowed")
+    if (IS_IOS && !reuse && !(stream && stream.getAudioTracks().some((t) => t.readyState === "live"))) {
+      debugNote("iPhone mic: waiting for the microphone stream");
+      void requestMic().then((p) => {
+        if (gen !== generation || ended) return;
+        if (p === "granted" && stream) spawn();
+        else h.onError(p === "denied" ? "denied" : "other");
+      });
+      return;
+    }
     const r: Rec = reuse ? reuse.r : IS_IOS && stream ? (new CloudRec(stream) as unknown as Rec) : new Ctor!();
     if (r instanceof CloudRec) {
       (r as CloudRec).onlevel = (l) => h.onLevel(paused ? 0 : l);
@@ -335,7 +346,13 @@ export function startListening(lang: "hi-IN" | "en-IN", h: RecognizerHandlers): 
     r.onerror = (e) => {
       if (gen === generation) debugNote(`recognizer error: ${e.error}`);
       if (gen !== generation || ended || rec !== r) return;
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") { h.onError("denied"); return; }
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        // a live, allowed microphone stream means permission is fine: this is a recognizer refusing to start
+        // outside a tap, not the traveller turning the mic off. Try again instead of saying "Mic band hai".
+        if (stream && stream.getAudioTracks().some((t) => t.readyState === "live") && !heardAnything()) return respawn(e.error);
+        h.onError("denied");
+        return;
+      }
       // before any words: start again instead of failing (iOS reports aborted / no-speech / audio-capture early)
       if (!heardAnything()) return respawn(e.error);
       const kind = e.error === "no-speech" ? "no-speech" : e.error === "network" ? "network" : e.error === "aborted" ? "aborted" : "other";
